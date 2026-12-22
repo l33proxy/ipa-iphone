@@ -11,8 +11,13 @@ struct ScheduleView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Schedules can start while RoutePilot is open and the screen is awake. When the app is closed or the phone is locked, tap the reminder and launch the route.")
+                    Text("Leave RoutePilot open for automatic starts. Open the app or tap the reminder before the scheduled end to start a missed route.")
                         .font(.subheadline).foregroundStyle(.secondary)
+                    if model.data.routes.isEmpty {
+                        Button("Create a route first", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                            model.selectedTab = 1
+                        }
+                    }
                     Toggle("Calendar overview", isOn: $showCalendar.animation())
                     if showCalendar {
                         DatePicker("Day", selection: $calendarDay, displayedComponents: .date)
@@ -36,7 +41,7 @@ struct ScheduleView: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(plan.name)
-                                    Text(plan.timeZone).font(.caption).foregroundStyle(.secondary)
+                                    Text(launchLabel(plan) + " · " + plan.timeZone).font(.caption).foregroundStyle(.secondary)
                                     if model.data.plans.contains(where: { plan.conflicts(with: $0) }) {
                                         Label("Schedule conflict", systemImage: "exclamationmark.triangle").font(.caption)
                                             .foregroundStyle(.orange)
@@ -72,7 +77,12 @@ struct ScheduleView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("New schedule", systemImage: "plus.circle") {
                         if let route = model.data.routes.first {
-                            draft = Plan(name: route.name + " test", routeID: route.id)
+                            var plan = Plan(name: route.name, routeID: route.id)
+                            let next = (floor(Date().timeIntervalSince1970 / 300) + 1) * 300
+                            plan.onceStart = Date(timeIntervalSince1970: next)
+                            plan.onceEnd = plan.onceStart.addingTimeInterval(3600)
+                            plan.launchMode = .foregroundDevice
+                            draft = plan
                         }
                     }
                     .disabled(model.data.routes.isEmpty)
@@ -86,6 +96,14 @@ struct ScheduleView: View {
             }
         }
         .sheet(item: $draft) { plan in PlanEditor(model: model, draft: plan) }
+    }
+
+    private func launchLabel(_ plan: Plan) -> String {
+        switch plan.launchMode ?? .reminder {
+        case .foregroundDevice: return "iPhone GPS"
+        case .foregroundPreview: return "Preview"
+        case .reminder: return "Reminder"
+        }
     }
 
     @ViewBuilder private func occurrenceRows(from start: Date, until end: Date, limit: Int) -> some View {
@@ -163,7 +181,7 @@ private struct PlanEditor: View {
                 }
                 .environment(\.timeZone, TimeZone(identifier: draft.timeZone) ?? .current)
                 Section {
-                    Button("Launch saved route now") { model.startPlan(draft); dismiss() }
+                    Button("Start route now") { if model.startPlan(draft) { dismiss() } }
                         .disabled(!valid || model.playing || model.busy || model.restoreNeeded)
                 }
             }
@@ -210,9 +228,13 @@ private struct PlanEditor: View {
     }
 
     private func save() {
+        let isNew = !model.data.plans.contains { $0.id == draft.id }
         model.modify { library in
             if let index = library.plans.firstIndex(where: { $0.id == draft.id }) { library.plans[index] = draft }
             else { library.plans.append(draft) }
+        }
+        if isNew, draft.enabled, model.data.plans.contains(where: { $0.id == draft.id }) {
+            model.offerScheduleReminders()
         }
         dismiss()
     }

@@ -46,4 +46,91 @@ final class DeveloperLinkTests: XCTestCase {
         XCTAssertNil(model.testPoint)
         XCTAssertFalse(model.playing)
     }
+
+    @MainActor
+    func testPairedLaunchDefaultsToDeviceGPSAndRemembersExplicitChoice() throws {
+        let sandbox = try TestSandbox()
+        defer { sandbox.clean() }
+        let model = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: true)
+        XCTAssertTrue(model.deviceMode)
+        model.setDeviceMode(false)
+        let reopened = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: true)
+        XCTAssertFalse(reopened.deviceMode)
+        reopened.setDeviceMode(true)
+        let unpaired = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: false)
+        XCTAssertFalse(unpaired.deviceMode)
+    }
+
+    @MainActor
+    func testForegroundScheduleStartsAndKeepsAwake() async throws {
+        let sandbox = try TestSandbox()
+        defer { sandbox.clean() }
+        let model = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: false)
+        let route = try testRoute()
+        var plan = Plan(name: "Scheduled route", routeID: route.id)
+        plan.onceStart = Date().addingTimeInterval(0.5)
+        plan.onceEnd = Date().addingTimeInterval(60)
+        plan.launchMode = .foregroundPreview
+        model.modify { $0.routes = [route]; $0.plans = [plan] }
+        XCTAssertTrue(model.keepsScreenAwake)
+        let scheduler = Task { await model.runForegroundSchedules() }
+        defer { scheduler.cancel() }
+        try await awaitPlayback(in: model)
+        XCTAssertEqual(model.previewPath, route.points)
+        await model.stop()
+        XCTAssertFalse(model.playing)
+    }
+
+    @MainActor
+    func testReminderStartsActiveRouteOnceAcrossReopen() async throws {
+        let sandbox = try TestSandbox()
+        defer { sandbox.clean() }
+        let model = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: false)
+        let route = try testRoute()
+        var plan = Plan(name: "Reminder route", routeID: route.id)
+        plan.onceStart = Date().addingTimeInterval(-15)
+        plan.onceEnd = Date().addingTimeInterval(60)
+        plan.launchMode = .foregroundPreview
+        model.modify { $0.routes = [route]; $0.plans = [plan] }
+        let oldReminder = plan.onceStart.addingTimeInterval(-7 * 86400)
+        model.openScheduleReminder(planID: plan.id, occurrenceStart: oldReminder)
+        XCTAssertFalse(model.busy)
+        XCTAssertEqual(model.requestedPlan, plan.id)
+        model.openScheduleReminder(planID: plan.id, occurrenceStart: plan.onceStart)
+        try await awaitPlayback(in: model)
+        await model.stop()
+        let reopened = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: false)
+        reopened.openScheduleReminder(planID: plan.id, occurrenceStart: plan.onceStart)
+        XCTAssertFalse(reopened.busy)
+        XCTAssertFalse(reopened.playing)
+    }
+
+    private func testRoute() throws -> Route {
+        Route(name: "Test route", geometry: [try Point(lat: 10, lon: 20), try Point(lat: 10, lon: 21)])
+    }
+
+    @MainActor
+    private func awaitPlayback(in model: AppModel) async throws {
+        for _ in 0..<80 {
+            if model.playing { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(model.playing)
+    }
+}
+
+private struct TestSandbox {
+    let id = UUID().uuidString
+    let defaults: UserDefaults
+    let libraryFile: URL
+
+    init() throws {
+        defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        libraryFile = FileManager.default.temporaryDirectory.appendingPathComponent(id).appendingPathComponent("RoutePilot.json")
+    }
+
+    func clean() {
+        defaults.removePersistentDomain(forName: id)
+        try? FileManager.default.removeItem(at: libraryFile.deletingLastPathComponent())
+    }
 }

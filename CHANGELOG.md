@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 for iPhone
+
+- Starts paired installations in iPhone GPS mode and reconnects on demand.
+- Defaults new schedules to iPhone GPS, keeps the screen awake while waiting, and starts an active route from its reminder.
+- Prevents duplicate scheduled runs after the first position is applied and keeps failed starts available for manual retry.
+
 ## 0.3.0
 
 - Fixed the RemotePairing Files picker and enabled Apple Devices file sharing for transfer copies.

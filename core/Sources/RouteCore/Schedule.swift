@@ -19,6 +19,7 @@ public struct Plan: Codable, Identifiable, Hashable {
 
     public init(name: String, routeID: UUID) { self.name = name; self.routeID = routeID }
     public var recurring: Bool { !weekdays.isEmpty }
+    public var startsInForeground: Bool { launchMode == .foregroundDevice || launchMode == .foregroundPreview }
     public var valid: Bool {
         guard TimeZone(identifier: timeZone) != nil,
               weekdays.isSubset(of: Set(1...7)) else { return false }

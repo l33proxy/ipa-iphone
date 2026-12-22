@@ -24,12 +24,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var status = "Disconnected"
     @Published private(set) var image = "Unchecked"
     @Published private(set) var path = "Checking"
-    @Published private(set) var lastConnection = UserDefaults.standard.object(forKey: "routepilot.lastLink") as? Date
-    @Published private(set) var pairing = PairingRecord.exists
-    @Published private(set) var restoreNeeded = UserDefaults.standard.bool(forKey: "routepilot.restore")
-    @Published var deviceMode = false
-    @Published var port: String = UserDefaults.standard.string(forKey: "routepilot.port") ?? "49152" {
-        didSet { UserDefaults.standard.set(port, forKey: "routepilot.port") }
+    @Published private(set) var lastConnection: Date?
+    @Published private(set) var pairing: Bool
+    @Published private(set) var restoreNeeded: Bool
+    @Published private(set) var deviceMode: Bool
+    @Published var port: String {
+        didSet { defaults.set(port, forKey: "routepilot.port") }
     }
 
     let actual = ActualLocation()
@@ -45,13 +45,23 @@ final class AppModel: ObservableObject {
     private var clock = PlaybackClock()
     private var sessionTitle: String?
     private var sessionIsDevice = false
-    private var startedOccurrences = UserDefaults.standard.dictionary(forKey: "routepilot.startedOccurrences") as? [String: Double] ?? [:]
+    private var startedOccurrences: [String: Double]
+    private var attemptedOccurrences: [String: Double] = [:]
     private var storageDamaged = false
     private let file: URL
+    private let defaults: UserDefaults
 
-    init() {
-        file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    init(defaults: UserDefaults = .standard, libraryFile: URL? = nil, hasPairing: Bool = PairingRecord.exists) {
+        self.defaults = defaults
+        file = libraryFile ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("RoutePilot.json")
+        pairing = hasPairing
+        restoreNeeded = defaults.bool(forKey: "routepilot.restore")
+        lastConnection = hasPairing ? defaults.object(forKey: "routepilot.lastLink") as? Date : nil
+        deviceMode = hasPairing && (defaults.object(forKey: "routepilot.deviceMode") as? Bool ?? true)
+        port = defaults.string(forKey: "routepilot.port") ?? "49152"
+        startedOccurrences = defaults.dictionary(forKey: "routepilot.startedOccurrences") as? [String: Double] ?? [:]
+        if hasPairing { status = "Pairing saved. Connects when you start." }
         if FileManager.default.fileExists(atPath: file.path) {
             do { data = try Library.decode(Data(contentsOf: file)) }
             catch {
@@ -69,6 +79,20 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.path = description }
         }
         monitor.start(queue: DispatchQueue(label: "org.routepilot.network"))
+    }
+
+    var displayDeviceMode: Bool { sessionTitle == nil ? deviceMode : sessionIsDevice }
+
+    var waitsWithScreenAwake: Bool {
+        data.preferences.keepScreenAwake ?? data.plans.contains { $0.enabled && $0.startsInForeground }
+    }
+
+    var keepsScreenAwake: Bool { sessionTitle != nil || waitsWithScreenAwake }
+
+    func setDeviceMode(_ enabled: Bool) {
+        guard !busy, !playing, !restoreNeeded else { return }
+        deviceMode = enabled
+        defaults.set(enabled, forKey: "routepilot.deviceMode")
     }
 
     func modify(_ edit: (inout Library) -> Void) {
@@ -100,7 +124,8 @@ final class AppModel: ObservableObject {
             ready = false
             image = "Unchecked"
             pairing = true
-            status = "Pairing file imported. Run diagnostics."
+            deviceMode = defaults.object(forKey: "routepilot.deviceMode") as? Bool ?? true
+            status = "Pairing file imported. Connects when you start."
         } catch { self.error = error.localizedDescription }
     }
 
@@ -109,6 +134,9 @@ final class AppModel: ObservableObject {
         do {
             try PairingRecord.remove()
             pairing = false
+            deviceMode = false
+            lastConnection = nil
+            defaults.removeObject(forKey: "routepilot.lastLink")
             ready = false
             image = "Unchecked"
             status = "Disconnected"
@@ -184,12 +212,17 @@ final class AppModel: ObservableObject {
         launch(title: route.name, first: first, playback: playback)
     }
 
-    func startPlan(_ plan: Plan) {
-        guard !busy, !playing, !restoreNeeded,
-              let route = data.routes.first(where: { $0.id == plan.routeID }) else { return }
+    @discardableResult
+    func startPlan(_ plan: Plan, occurrence requiredOccurrence: DateInterval? = nil) -> Bool {
+        guard !busy, !playing, !restoreNeeded else { return false }
+        guard let route = data.routes.first(where: { $0.id == plan.routeID }) else {
+            error = "Choose a saved route for this schedule."
+            return false
+        }
         let playback = RoutePlayback(route)
-        guard let first = playback.points.first else { return }
+        guard let first = playback.points.first else { return false }
         let active = plan.activeOccurrence(at: Date())
+        if let requiredOccurrence, requiredOccurrence != active { return false }
         let mode: Bool
         switch plan.launchMode ?? .reminder {
         case .reminder: mode = deviceMode
@@ -197,32 +230,50 @@ final class AppModel: ObservableObject {
         case .foregroundDevice: mode = true
         }
         if let active {
-            startedOccurrences = startedOccurrences.filter { key, _ in data.plans.contains { $0.id.uuidString == key } }
-            startedOccurrences[plan.id.uuidString] = active.start.timeIntervalSince1970
-            UserDefaults.standard.set(startedOccurrences, forKey: "routepilot.startedOccurrences")
+            attemptedOccurrences[plan.id.uuidString] = active.start.timeIntervalSince1970
         }
-        deviceMode = mode
+        guard !mode || pairing else {
+            error = "Import this iPhone’s RemotePairing file in Connection to start the scheduled route."
+            return false
+        }
         selectedTab = 0
-        launch(title: plan.name, first: first, playback: playback, cutoff: active?.end)
+        launch(title: plan.name, first: first, playback: playback, cutoff: active?.end, device: mode) { [weak self] in
+            if let active { self?.markStarted(plan.id, occurrence: active) }
+        }
+        return true
+    }
+
+    func openScheduleReminder(planID: UUID, occurrenceStart: Date?) {
+        guard let plan = data.plans.first(where: { $0.id == planID }) else { return }
+        if plan.startsInForeground,
+           let active = plan.activeOccurrence(at: Date()), active.start == occurrenceStart {
+            if startedOccurrences[plan.id.uuidString] == active.start.timeIntervalSince1970 { return }
+            if startPlan(plan, occurrence: active) { return }
+        }
+        requestedPlan = planID
+        selectedTab = 2
+    }
+
+    private func markStarted(_ id: UUID, occurrence: DateInterval) {
+        let ids = Set(data.plans.map { $0.id.uuidString })
+        startedOccurrences = startedOccurrences.filter { ids.contains($0.key) }
+        startedOccurrences[id.uuidString] = occurrence.start.timeIntervalSince1970
+        defaults.set(startedOccurrences, forKey: "routepilot.startedOccurrences")
     }
 
     func runForegroundSchedules() async {
-        let foregroundSince = Date()
         while !Task.isCancelled {
             if !busy, !playing, !restoreNeeded {
                 let now = Date()
                 let due = data.plans.compactMap { plan -> (Plan, DateInterval)? in
-                    guard let mode = plan.launchMode, mode != .reminder,
-                          let occurrence = plan.activeOccurrence(at: now), occurrence.start >= foregroundSince,
-                          startedOccurrences[plan.id.uuidString] != occurrence.start.timeIntervalSince1970 else { return nil }
+                    let key = plan.id.uuidString
+                    guard plan.startsInForeground, let occurrence = plan.activeOccurrence(at: now),
+                          startedOccurrences[key] != occurrence.start.timeIntervalSince1970,
+                          attemptedOccurrences[key] != occurrence.start.timeIntervalSince1970 else { return nil }
                     return (plan, occurrence)
                 }
                 if let next = due.min(by: { $0.1.start < $1.1.start }) {
-                    if next.0.launchMode == .foregroundDevice, !pairing {
-                        status = "Import a pairing file before starting a device-wide schedule."
-                    } else {
-                        startPlan(next.0)
-                    }
+                    startPlan(next.0, occurrence: next.1)
                 }
             }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -230,11 +281,16 @@ final class AppModel: ObservableObject {
     }
 
     private func launch(title: String, first: Point, playback: RoutePlayback? = nil,
-                        cutoff: Date? = nil, destination: Place? = nil) {
+                        cutoff: Date? = nil, destination: Place? = nil, device: Bool? = nil,
+                        onStart: (() -> Void)? = nil) {
         guard !busy, !playing else { return }
         guard !restoreNeeded else { error = "Restore GPS before starting another test."; return }
+        guard !(device ?? deviceMode) || pairing else {
+            error = "Import this iPhone’s RemotePairing file in Connection."
+            return
+        }
         sessionTitle = title
-        sessionIsDevice = deviceMode
+        sessionIsDevice = device ?? deviceMode
         previewPath = playback?.points
         busy = true
         progress = 0
@@ -259,6 +315,7 @@ final class AppModel: ObservableObject {
                 if let destination { remember(destination) }
                 playing = true
                 busy = false
+                onStart?()
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 let clockSource = ProcessInfo.processInfo
                 clock.resume(at: clockSource.systemUptime)
@@ -384,7 +441,7 @@ final class AppModel: ObservableObject {
             image = try await link.prepare(port: number)
             ready = true
             lastConnection = Date()
-            UserDefaults.standard.set(lastConnection, forKey: "routepilot.lastLink")
+            defaults.set(lastConnection, forKey: "routepilot.lastLink")
             status = "Developer service connected"
         } catch {
             link.release()
@@ -404,7 +461,7 @@ final class AppModel: ObservableObject {
 
     private func setRestoreNeeded(_ value: Bool) {
         restoreNeeded = value
-        UserDefaults.standard.set(value, forKey: "routepilot.restore")
+        defaults.set(value, forKey: "routepilot.restore")
         actual.suppress(value)
     }
 
@@ -437,11 +494,25 @@ final class AppModel: ObservableObject {
         port = "49152"
         deviceMode = false
         lastConnection = nil
-        UserDefaults.standard.removeObject(forKey: "routepilot.lastLink")
+        defaults.removeObject(forKey: "routepilot.lastLink")
+        defaults.removeObject(forKey: "routepilot.deviceMode")
         startedOccurrences = [:]
-        UserDefaults.standard.removeObject(forKey: "routepilot.startedOccurrences")
+        attemptedOccurrences = [:]
+        defaults.removeObject(forKey: "routepilot.startedOccurrences")
+        defaults.removeObject(forKey: "routepilot.offeredReminders")
         save(Library())
         refreshReminders()
+    }
+
+    func offerScheduleReminders() {
+        guard !data.preferences.notifications, !defaults.bool(forKey: "routepilot.offeredReminders") else { return }
+        setRemindersEnabled(true)
+    }
+
+    func setRemindersEnabled(_ enabled: Bool) {
+        defaults.set(true, forKey: "routepilot.offeredReminders")
+        modify { $0.preferences.notifications = enabled }
+        if enabled { refreshReminders(requestPermission: true) }
     }
 
     func refreshReminders(requestPermission: Bool = false) {
@@ -472,8 +543,8 @@ final class AppModel: ObservableObject {
                     try Task.checkCancellation()
                     let content = UNMutableNotificationContent()
                     content.title = plan.name
-                    content.body = "Open RoutePilot to start your test session."
-                    content.userInfo = ["plan": plan.id.uuidString]
+                    content.body = plan.startsInForeground ? "Tap to open RoutePilot and start this route." : "Tap to view this scheduled route."
+                    content.userInfo = ["plan": plan.id.uuidString, "start": date.timeIntervalSince1970, "auto": plan.startsInForeground]
                     content.sound = .default
                     let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
                     try await center.add(UNNotificationRequest(

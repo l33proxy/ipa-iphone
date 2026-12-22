@@ -4,20 +4,21 @@ import UserNotifications
 
 @MainActor
 final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    static var pending: UUID?
+    static var pending: (plan: UUID, start: Date?)?
     static let tapped = Notification.Name("RoutePilot.notificationTap")
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         return true
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if let id = response.notification.request.content.userInfo["plan"] as? String {
-            Self.pending = UUID(uuidString: id)
+        let info = response.notification.request.content.userInfo
+        if let value = info["plan"] as? String, let id = UUID(uuidString: value) {
+            Self.pending = (id, (info["start"] as? Double).map(Date.init(timeIntervalSince1970:)))
             NotificationCenter.default.post(name: Self.tapped, object: nil)
         }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        (notification.request.content.userInfo["auto"] as? Bool) == true ? [] : [.banner, .sound]
     }
 }
 
@@ -48,13 +49,15 @@ struct RoutePilotApp: App {
             .alert("RoutePilot", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK", role: .cancel) { model.error = nil }
             } message: { Text(model.error ?? "") }
-            .onReceive(NotificationCenter.default.publisher(for: NotificationDelegate.tapped)) { _ in openPlan() }
+            .onReceive(NotificationCenter.default.publisher(for: NotificationDelegate.tapped)) { _ in
+                if phase == .active { openPlan() }
+            }
             .onChange(of: phase, initial: true) { _, value in
                 updateIdleTimer(value)
                 if value == .background { model.wentToBackground() }
                 if value == .active { openPlan(); model.refreshReminders() }
             }
-            .onChange(of: model.data.preferences.keepScreenAwake) { _, _ in updateIdleTimer(phase) }
+            .onChange(of: model.keepsScreenAwake) { _, _ in updateIdleTimer(phase) }
             .task(id: phase) {
                 if phase == .active { await model.runForegroundSchedules() }
             }
@@ -62,13 +65,12 @@ struct RoutePilotApp: App {
     }
 
     private func updateIdleTimer(_ phase: ScenePhase) {
-        UIApplication.shared.isIdleTimerDisabled = phase == .active && model.data.preferences.keepScreenAwake == true
+        UIApplication.shared.isIdleTimerDisabled = phase == .active && model.keepsScreenAwake
     }
 
     private func openPlan() {
-        guard let id = NotificationDelegate.pending else { return }
+        guard let reminder = NotificationDelegate.pending else { return }
         NotificationDelegate.pending = nil
-        model.requestedPlan = id
-        model.selectedTab = 2
+        model.openScheduleReminder(planID: reminder.plan, occurrenceStart: reminder.start)
     }
 }

@@ -19,7 +19,7 @@ struct ConnectionView: View {
         NavigationStack {
             Form {
                 Section("Test mode") {
-                    Toggle("Device-wide developer tests", isOn: $model.deviceMode)
+                    Toggle("Use iPhone GPS", isOn: Binding(get: { model.deviceMode }, set: model.setDeviceMode))
                         .disabled(model.busy || model.playing || model.restoreNeeded)
                     Text(model.deviceMode
                          ? "Apple’s developer service changes the location reported by this iPhone. Restore GPS after the test."
@@ -135,12 +135,9 @@ struct SettingsView: View {
                 Section("Notifications") {
                     Toggle("Test session reminders", isOn: Binding(
                         get: { model.data.preferences.notifications },
-                        set: { value in
-                            model.modify { $0.preferences.notifications = value }
-                            if value { model.refreshReminders(requestPermission: true) }
-                        }))
-                    Toggle("Keep screen awake in RoutePilot", isOn: Binding(
-                        get: { model.data.preferences.keepScreenAwake == true },
+                        set: model.setRemindersEnabled))
+                    Toggle("Keep screen awake for schedules", isOn: Binding(
+                        get: { model.waitsWithScreenAwake },
                         set: { value in model.modify { $0.preferences.keepScreenAwake = value } }))
                 }
                 Section("Application data") {

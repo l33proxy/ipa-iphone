@@ -44,7 +44,7 @@ struct PilotMap: View {
                     }
                 }
                 if let location = model.testPoint {
-                    Annotation(model.deviceMode ? "Developer test" : "Isolated test", coordinate: location.coordinate) {
+                    Annotation(model.displayDeviceMode ? "iPhone GPS position" : "Preview position", coordinate: location.coordinate) {
                         Image(systemName: "scope").font(.title2).foregroundStyle(.white)
                             .padding(7).background(.orange, in: Circle())
                     }
@@ -150,8 +150,8 @@ struct PilotMap: View {
 
     private var bottomControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(model.deviceMode ? "Device-wide test" : "Isolated preview",
-                  systemImage: model.deviceMode ? "iphone" : "scope")
+            Label(model.displayDeviceMode ? "iPhone GPS" : "Isolated preview",
+                  systemImage: model.displayDeviceMode ? "iphone" : "scope")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.teal)
             if let point = model.point {
@@ -173,7 +173,7 @@ struct PilotMap: View {
             } else {
                 Text("Tap the map or search for a destination.").font(.subheadline)
             }
-            if model.deviceMode || model.restoreNeeded {
+            if model.displayDeviceMode || model.restoreNeeded {
                 Text(model.status).font(.caption).foregroundStyle(model.restoreNeeded ? .orange : .secondary)
             }
             if model.playing, let duration = model.playbackDuration {

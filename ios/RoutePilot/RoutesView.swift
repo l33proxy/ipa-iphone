@@ -192,7 +192,7 @@ private struct RouteEditor: View {
                             Task { await model.stop() }
                         }
                     } else {
-                        Button("Play in \(model.deviceMode ? "developer" : "isolated") mode") { model.startRoute(draft) }
+                        Button(model.deviceMode ? "Play on iPhone" : "Preview route") { model.startRoute(draft) }
                             .disabled(!valid || draft.points.isEmpty)
                     }
                     Button("Export GPX") { exporting = true }.disabled(draft.points.isEmpty)
