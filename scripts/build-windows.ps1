@@ -30,7 +30,7 @@ try {
     Copy-Item -LiteralPath $app -Destination $dist -Force
     $stage = (New-Item -ItemType Directory -Path (Join-Path $buildPath 'bundle') -Force).FullName
     $bundleFiles = @($app, 'scripts/Windows-Setup.cmd', 'scripts/Windows-Setup.ps1', 'desktop/requirements.lock',
-        'docs/INSTALLATION.md', 'docs/TROUBLESHOOTING.md', 'docs/BUILDING.md', 'docs/DEVICE_TESTING.md',
+        'docs/INSTALLATION.md', 'docs/TROUBLESHOOTING.md', 'docs/BUILDING.md', 'docs/DEVICE_TESTING.md', 'docs/RoutePilot-Loopback.yaml',
         'LICENSE', 'THIRD_PARTY_NOTICES.md',
         'docs/CPYTHON_LICENSE.txt', 'docs/PYINSTALLER_LICENSE.txt', 'docs/TCL_LICENSE.txt', 'docs/TK_LICENSE.txt')
     Copy-Item $bundleFiles -Destination $stage -Force

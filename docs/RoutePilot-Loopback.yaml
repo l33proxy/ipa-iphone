@@ -1,0 +1,17 @@
+# Clash Mi profile for RoutePilot's on-device Apple developer connection.
+# The TUN route covers the developer loopback address only.
+mode: rule
+ipv6: false
+allow-lan: false
+proxies: []
+rules:
+  - MATCH,DIRECT
+tun:
+  enable: true
+  stack: gvisor
+  mtu: 1280
+  auto-route: true
+  route-address:
+    - 10.7.0.1/32
+  loopback-address:
+    - 10.7.0.1
