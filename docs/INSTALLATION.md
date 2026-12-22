@@ -1,0 +1,40 @@
+# Install and use RoutePilot
+
+## Windows 11
+
+1. Extract the **RoutePilot-Windows.zip** package to a folder. Keep the EXE, setup script, and lock file together for the first setup.
+2. Install the [Apple Devices app](https://apps.microsoft.com/detail/9np83lwlpz9k) or [iTunes for Windows](https://support.apple.com/106372). Open it once and verify it recognizes an unlocked, USB-connected iPhone. Confirm **Trust This Computer** on the phone and enter its passcode.
+3. Install [Python 3.12 for Windows](https://www.python.org/downloads/release/python-31210/) using the **Windows installer (64-bit)** with the **Python launcher** enabled. Python is needed for the separate USB runtime. The RoutePilot window itself is a portable EXE.
+4. In the extracted Windows package, right-click **Windows-Setup.ps1** and choose **Run with PowerShell**. On Windows 11 this may be under **Show more options**. The script installs pinned packages and verifies the pairing utility before saving it locally. If Windows blocks the script, open PowerShell in the extracted folder and run:
+
+   ```powershell
+   Unblock-File -LiteralPath .\Windows-Setup.ps1
+   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Windows-Setup.ps1
+   ```
+
+5. Open **RoutePilot-Windows.exe** and choose **Detect USB → Pair / Trust**. Accept any Trust prompt on the phone. In Windows, select **Mount developer image** and then **Probe developer service**. The Apple image is selected by the pinned pymobiledevice3 library. Internet access may be needed to download the image and personalize it through Apple.
+6. Send a coordinate or import GPX in **Routes** and choose **Play over USB**. Keep the cable connected until you select **Restore GPS** and see the real location in Apple Maps.
+
+## Get and sign the IPA
+
+1. Obtain **RoutePilot.ipa** from the **RoutePilot-iOS** artifact of a successful macOS CI run. Follow [Building](BUILDING.md) to create that artifact. Extract the artifact ZIP to get the IPA and its SHA-256 file. The IPA needs signing for your phone.
+2. If SideStore is already installed, continue to the next step. Otherwise install [LocalDevVPN](https://apps.apple.com/app/id6755608044) on your phone and [iloader](https://iloader.app/) on Windows. Connect and unlock the iPhone, confirm the Trust prompt, then follow SideStore’s [Windows prerequisites](https://docs.sidestore.io/docs/installation/prerequisites) and [install guide](https://docs.sidestore.io/docs/installation/install.html). In iloader, choose **Install SideStore (Stable)**. Use the same Apple Account when SideStore asks you to sign in. Follow the guide’s developer-app trust step for your iOS version.
+3. Ensure iOS **Settings → Privacy & Security → Developer Mode** is enabled. Enabling it can require a restart, confirmation, and passcode. Join Wi-Fi and connect the compatible local VPN required by your SideStore setup.
+4. Copy the IPA to Files. In SideStore, open **My Apps**, tap **+**, select **RoutePilot.ipa**, and let SideStore sign and install it. Open RoutePilot and try an isolated test first.
+5. Apple free Personal Team provisioning expires after **7 days**. In SideStore, refresh both SideStore and RoutePilot before expiry, using the Wi-Fi and VPN setup specified by SideStore. If SideStore itself expires, repeat setup from Windows. RoutePilot itself has no login. [Apple Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+
+## Prepare phone-only developer sessions
+
+1. Connect and unlock the phone on Windows. In RoutePilot’s **Setup** tab choose **Open pairing utility**. Select the USB iPhone in **idevice_pair**, choose **Remote pairing → Create**, then choose **Save to file…**. Confirm any matching code or pairing prompt shown by your own iPhone. Use a **RemotePairing** record, usually a `.mobiledevicepairing` file. The ordinary USB Lockdown record serves a different protocol. [idevice_pair v1.2.0 usage](https://github.com/jkcoxson/idevice_pair/tree/v1.2.0)
+2. Transfer that record locally to Files. For example, use Apple Devices file sharing with an installed app that exposes an **On My iPhone** Files folder, then pick that file in RoutePilot. In **Connection**, choose **Import RemotePairing file**. Remove the transfer copy after import. Keep any retained copy in protected local storage.
+3. Mount the developer image using the Windows companion while USB is attached, or prepare an extracted compatible Apple image folder and use **Connection → Mount developer image from Files**. On supported iOS 17.4–26 devices the folder contains Apple’s `Image.dmg`, `Image.dmg.trustcache`, and `BuildManifest.plist`. The iOS 27 path expects Apple Cryptex1 assets. The exact device and OS must be supported by the image. The Windows mount is the simplest first attempt.
+4. Join Wi-Fi. Enable your existing loopback VPN if it exposes the authenticated developer endpoint at **10.7.0.1**. A generic VPN alone does not establish a developer connection. If your profile is incompatible, use the SideStore-documented LocalDevVPN, one VPN at a time. Allow RoutePilot local network access if prompted.
+5. In RoutePilot, **Connection → Run connection diagnostics**. The default RemotePairing port is **49152**. Enter a different local service port only if your own VPN or pairing tooling identifies one. A successful probe reaches the Apple developer location channel.
+6. Restore any Windows test first. Unplug USB and run diagnostics again on the iPhone. After a successful probe, enable **Device-wide developer tests**, choose a point or route and start a test. Keep RoutePilot open during route playback. Use **Restore normal GPS** before disconnecting the VPN.
+7. For cellular-only verification, restore first, unplug USB, turn off Wi-Fi in Settings, keep the loopback VPN enabled, and run diagnostics again using [the physical-device checklist](DEVICE_TESTING.md). Rejoin Wi-Fi if iOS makes the local service unreachable. RoutePilot has no server or PC dependency during a functioning phone-only session.
+
+## Remove RoutePilot
+
+Restore GPS, confirm a fresh location in Apple Maps, and export your library if you want a copy. Remove the pairing record in **Connection**, then delete RoutePilot on iOS. Delete remaining transfer copies and backups if you no longer need them. Keep SideStore, LocalDevVPN or your WireGuard profile if another app uses them.
+
+On Windows, close the companion and delete its extracted folder. Remove the **RoutePilot** folder under **%LOCALAPPDATA%** to uninstall the Python virtual environment and pairing utility. The app does not remove Apple Devices, iTunes, Python, or computer trust. To revoke existing trust, use iOS’s **Reset Location & Privacy** command, then pair required tools again.

@@ -1,0 +1,65 @@
+import SwiftUI
+import UIKit
+import UserNotifications
+
+@MainActor
+final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    static var pending: UUID?
+    static let tapped = Notification.Name("RoutePilot.notificationTap")
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if let id = response.notification.request.content.userInfo["plan"] as? String {
+            Self.pending = UUID(uuidString: id)
+            NotificationCenter.default.post(name: Self.tapped, object: nil)
+        }
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
+
+@main
+@MainActor
+struct RoutePilotApp: App {
+    @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var delegate
+    @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            TabView(selection: $model.selectedTab) {
+                PilotMap(model: model, actual: model.actual)
+                    .tabItem { Label("Map", systemImage: "map") }.tag(0)
+                RoutesView(model: model)
+                    .tabItem { Label("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }.tag(1)
+                ScheduleView(model: model)
+                    .tabItem { Label("Schedule", systemImage: "calendar") }.tag(2)
+                ConnectionView(model: model)
+                    .tabItem { Label("Connection", systemImage: "cable.connector") }.tag(3)
+                SettingsView(model: model)
+                    .tabItem { Label("Settings", systemImage: "gearshape") }.tag(4)
+            }
+            .tint(Color(red: 0.13, green: 0.48, blue: 0.77))
+            .preferredColorScheme(model.data.preferences.appearance == "Dark" ? .dark :
+                                  model.data.preferences.appearance == "Light" ? .light : nil)
+            .alert("RoutePilot", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+                Button("OK", role: .cancel) { model.error = nil }
+            } message: { Text(model.error ?? "") }
+            .onReceive(NotificationCenter.default.publisher(for: NotificationDelegate.tapped)) { _ in openPlan() }
+            .onChange(of: phase, initial: true) { _, value in
+                if value == .background { model.wentToBackground() }
+                if value == .active { openPlan(); model.refreshReminders() }
+            }
+        }
+    }
+
+    private func openPlan() {
+        guard let id = NotificationDelegate.pending else { return }
+        NotificationDelegate.pending = nil
+        model.requestedPlan = id
+        model.selectedTab = 2
+    }
+}

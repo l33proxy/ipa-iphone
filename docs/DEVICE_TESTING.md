@@ -1,0 +1,38 @@
+# Verification and physical-device checklist
+
+## Completed in the Windows workspace
+
+| Check | Result |
+| --- | --- |
+| Python unit and process tests | 12 passed. Coverage includes GPX validation and round trip, coordinate bounds, dateline geometry, worker IPC, missing USB, failed tunnel establishment, cancellation, clear failure recovery, and rejecting an arm64 simulator Mach-O in the IPA verifier. |
+| Swift core tests | 7 passed on Swift 6.3.2 for Windows. Coverage includes GPX, coordinate validation, distance and sampling, playback clock, on-disk serialization, overnight overlap, fixed time zones and DST. |
+| Windows distributable | Built the x64 EXE, created its Tk window, installed the hash-locked USB runtime with the setup script in an isolated folder, and confirmed the EXE could start and query the installed worker. The pairing utility matched its release SHA-256. |
+| Native vendor archive | Downloaded via upstream release, confirmed SHA-256, inspected arm64 iPhoneOS and simulator entries and C signatures. |
+| SwiftUI sources and build workflow | Swift parser, build-script syntax, and GitHub Actions workflow validation passed. Apple-platform type checking, linking, simulator tests and physical-device packaging require the macOS workflow. |
+| USB probe in this session | Apple Mobile Device Service was unavailable. The USB worker returned a real connection failure with a diagnostic category. |
+| Physical iPhone | Pending for all scenarios below. |
+
+## Record each test setup
+
+Record iPhone model, iOS version and build, RoutePilot version, wired or untethered mode, VPN provider and version, and test date. Keep the exported diagnostic log separate from pairing files and VPN credentials.
+
+| Scenario | Procedure and expected observation | Status |
+| --- | --- | --- |
+| USB and Trust | On an unlocked phone confirm Trust, detect USB, inspect iOS/model, prepare Apple DDI, then probe DVT. | Pending |
+| USB fixed position | Send a coordinate you can distinguish from your actual location. Verify Apple Maps or a test app reports it, then restore and confirm a fresh real fix. | Pending |
+| USB route and cancel | Play a short GPX route and stop it before the end. Verify progress in your test app and GPS restoration. Repeat by disconnecting USB mid-route and restoring after reconnect. | Pending |
+| Untethered Wi-Fi | Pair and mount once, enable a local VPN with Wi-Fi joined, disconnect USB, probe, set a point and restore. | Pending |
+| Wi-Fi only | Disable cellular data and repeat the Wi-Fi test, including a route and schedule launch. Verify MapKit features separately from local DVT. | Pending |
+| Cellular-only cold connection | Restore first, unplug USB, disable Wi-Fi in Settings, and leave the VPN enabled. Start RoutePilot fresh and run diagnostics. Record timeout or success. Only if the handshake succeeds, send one point and clear it. | Pending |
+| Wi-Fi to cellular change | While running a short device test on Wi-Fi, disable Wi-Fi. Record whether a new probe is possible after restoring. Return to Wi-Fi to recover if needed. | Pending |
+| App switching | Start a test and switch to another app. Verify that RoutePilot tries to stop on backgrounding. On return check the restore status and real GPS. | Pending |
+| Screen lock / suspension | Start a test, lock the screen, wait, and unlock. Check the actual outcome in Maps and verify restoration. The app does not promise uninterrupted background playback. | Pending |
+| VPN disconnection | End the VPN profile during a test. Return to RoutePilot, reconnect the VPN, then restore. Verify the real fix or restart the phone if necessary. | Pending |
+| iPhone restart | Restart after a test interruption. Verify the real GPS fix, acknowledge recovery, then retry diagnostics after mounting a DDI if needed. | Pending |
+| iOS update | Update a test device, check Developer Mode and VPN permissions, and verify whether the existing pairing record and developer image still work. Re-pair and remount if needed. | Pending |
+| Scheduler, notifications and DST | Schedule overlapping sessions, create an overnight session, change the system zone, tap a scheduled notification and inspect the history after explicit launch. | Pending |
+| Invalid pairing / failed loopback | Try a non-pairing test plist and a stopped VPN. Confirm error messages and that the app allows isolated playback without a developer connection. | Pending |
+| Accessibility | Test VoiceOver, larger Dynamic Type, landscape, keyboard focus and Dark Mode. | Pending |
+| Restore in both modes | Issue an explicit Restore command, obtain a fresh fix, and compare against a known actual location. | Pending |
+
+Only mark a physical row passed after seeing its expected behavior on the recorded hardware. Restart and verify Maps if any device-wide session cannot be cleared.
