@@ -18,7 +18,7 @@
 
 ## Get and sign the IPA
 
-Use the supplied **RoutePilot.ipa** or download the [RoutePilot 0.3.0 GitHub artifact](https://github.com/l33proxy/ipa-iphone/actions/runs/51004073265/artifacts/17525026782) and extract its ZIP. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
+Use the supplied **RoutePilot.ipa** or download the [RoutePilot 0.4.0 GitHub artifact](https://github.com/l33proxy/ipa-iphone/actions/runs/51189413908/artifacts/17602698637) and extract its ZIP. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
 
 If upgrading, use the same Apple Account and installer to keep the existing app data when iOS allows it. Before deleting an old installation, export the library from **Settings → Export backup**. You will need to reimport the pairing record after deletion.
 
