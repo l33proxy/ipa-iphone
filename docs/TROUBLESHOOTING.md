@@ -8,7 +8,7 @@
 | Trust or pairing failure | Confirm the prompt and passcode on your iPhone. Replug if no prompt arrives. If you reset location/privacy, pair again in any affected apps. |
 | iloader says “Failed to get main app name” | Download the current **RoutePilot.ipa** from the installation guide and select it again in **Import IPA**. The original 0.2.0 archive was missing the bundle name required by iloader. |
 | Wrong pairing file | RoutePilot for iPhone reads a RemotePairing record for this device. Export a fresh one in idevice_pair and remove transfer copies. |
-| Loopback timeout | Join Wi-Fi, allow Local Network in iOS Settings, confirm your VPN is routing the developer endpoint locally, and check the displayed port. Try the SideStore-documented LocalDevVPN with other VPN profiles disconnected. |
+| Loopback timeout | Join Wi-Fi, allow Local Network in iOS Settings, activate your developer loopback VPN, and confirm that its configuration reaches `10.7.0.1` at the developer service port shown in RoutePilot. |
 | Developer image unavailable | Use **Mount developer image** on Windows with the iPhone unlocked, connected and in Developer Mode. Image personalization may use Apple servers. Update compatible tooling if the iOS or hardware combination needs a newer image. |
 | Files mount fails | Select the directory containing the Apple image assets, not the DMG alone. Verify device/build compatibility. Try the Windows mount flow if Files access or personalization fails. |
 | Developer service errors after an update | Confirm Developer Mode, VPN configuration and Local Network permission. Recreate the pairing record if necessary and mount a compatible developer image again. |
