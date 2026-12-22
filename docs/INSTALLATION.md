@@ -18,19 +18,20 @@
 
 ## Get and sign the IPA
 
+Use the supplied **RoutePilot.ipa** or download **RoutePilot-iOS** from the [corrected RoutePilot 0.2.0 build](https://github.com/l33proxy/ipa-iphone/actions/runs/50997961434). Extract the artifact ZIP to get the IPA and its SHA-256 file. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
+
 ### Direct USB installation with iloader
 
 This works when LocalDevVPN is unavailable. Connect and unlock the iPhone on Windows, confirm **Trust** on the phone, and use the [official Windows iloader](https://iloader.app/). Sign in with your Apple Account, select your iPhone, choose **Import IPA**, and select **RoutePilot.ipa**. Follow iOS’s developer-app trust prompt if shown. Repeat the cable installation before your free provisioning expires if you continue to use USB signing.
 
 ### Install and refresh with SideStore
 
-1. Use the supplied **RoutePilot.ipa** or download **RoutePilot-iOS** from the verified [RoutePilot 0.2.0 build](https://github.com/l33proxy/ipa-iphone/actions/runs/50987067581). Extract the artifact ZIP to get the IPA and its SHA-256 file. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
-2. If SideStore is already installed, continue to the next step. Otherwise install [iloader](https://iloader.app/) on Windows. Connect and unlock the iPhone and confirm the Trust prompt. Follow SideStore’s [Windows prerequisites](https://docs.sidestore.io/docs/installation/prerequisites) and [install guide](https://docs.sidestore.io/docs/installation/install.html). In iloader, choose **Install SideStore (Stable)**. Use the same Apple Account when SideStore asks you to sign in. Follow the developer-app trust step for your iOS version.
-3. Ensure iOS **Settings → Privacy & Security → Developer Mode** is enabled. Enabling it can require a restart, confirmation, and passcode. Join Wi-Fi and connect the compatible local VPN required by your SideStore setup.
+1. If SideStore is already installed, continue to the next step. Otherwise install [iloader](https://iloader.app/) on Windows. Connect and unlock the iPhone and confirm the Trust prompt. Follow SideStore’s [Windows prerequisites](https://docs.sidestore.io/docs/installation/prerequisites) and [install guide](https://docs.sidestore.io/docs/installation/install.html). In iloader, choose **Install SideStore (Stable)**. Use the same Apple Account when SideStore asks you to sign in. Follow the developer-app trust step for your iOS version.
+2. Ensure iOS **Settings → Privacy & Security → Developer Mode** is enabled. Enabling it can require a restart, confirmation, and passcode. Join Wi-Fi and connect the compatible local VPN required by your SideStore setup.
    - If you have LocalDevVPN, connect it from its app.
    - If LocalDevVPN is unavailable, use an existing WireGuard installation with a [SideStore-compatible tunnel](https://docs.sidestore.io/docs/advanced/alternative#wireguard). In SideStore versions that expose **Settings → User Customizations**, enable **EMProxy (WireGuard) Server**, restart SideStore, and use **Export WireGuard Config**. Import the resulting file as its own tunnel and turn it on in WireGuard. Availability depends on the SideStore and iOS versions.
-4. Copy the IPA to Files. In SideStore, open **My Apps**, tap **+**, select **RoutePilot.ipa**, and let SideStore sign and install it. Open RoutePilot and try an isolated test first.
-5. Apple free Personal Team provisioning expires after **7 days**. In SideStore, refresh both SideStore and RoutePilot before expiry, using the Wi-Fi and VPN setup specified by SideStore. If SideStore itself expires, repeat setup from Windows. RoutePilot itself has no login. [Apple Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+3. Copy the IPA to Files. In SideStore, open **My Apps**, tap **+**, select **RoutePilot.ipa**, and let SideStore sign and install it. Open RoutePilot and try an isolated test first.
+4. Apple free Personal Team provisioning expires after **7 days**. In SideStore, refresh both SideStore and RoutePilot before expiry, using the Wi-Fi and VPN setup specified by SideStore. If SideStore itself expires, repeat setup from Windows. RoutePilot itself has no login. [Apple Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
 ## Prepare phone-only developer sessions
 

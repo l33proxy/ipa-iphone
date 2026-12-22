@@ -4,11 +4,11 @@
 
 | Check | Result |
 | --- | --- |
-| Python unit and process tests | 16 passed. Coverage includes GPX validation and round trip, coordinate bounds, map projection and imagery selection, local library persistence, address result parsing, worker IPC, connection failure and cleanup, and rejecting an arm64 simulator Mach-O in the IPA verifier. |
+| Python unit and process tests | 17 passed. Coverage includes GPX validation and round trip, coordinate bounds, map projection and imagery selection, local library persistence, address result parsing, worker IPC, connection failure and cleanup, and rejecting a simulator binary or missing bundle name in the IPA verifier. |
 | Swift core tests | 7 passed on Swift 6.3.2 for Windows. Coverage includes GPX, coordinate validation, distance and sampling, playback clock, on-disk serialization, overnight overlap, fixed time zones and DST. |
 | Windows distributable | Built the x64 EXE and checked the native Qt workspace. Loaded live OpenStreetMap street tiles, USGS close-up imagery and NASA global satellite tiles. Ran live address search, selected and saved a result, ran and stopped an isolated preview, and changed the theme. The USB runtime was installed and its pairing utility matched its release SHA-256. |
 | Native vendor archive | Downloaded via upstream release, confirmed SHA-256, inspected arm64 iPhoneOS and simulator entries and C signatures. |
-| iOS application and device package | [GitHub Actions run 50987067581](https://github.com/l33proxy/ipa-iphone/actions/runs/50987067581) built the simulator and physical iPhone with Xcode 26.6. All 7 Swift core tests and both simulator tests passed. The simulator tests exercised malformed pairing data and rejected location commands on a disconnected link. The downloaded IPA passed its checksum, bundle and arm64 iPhoneOS checks in Windows. The minimum deployment version is iOS 17.4. |
+| iOS application and device package | [GitHub Actions run 50997961434](https://github.com/l33proxy/ipa-iphone/actions/runs/50997961434) built for the simulator and for physical iPhones with Xcode 26.6. All 7 Swift core tests and both simulator tests passed. The simulator tests exercised malformed pairing data and rejected location commands on a disconnected link. The downloaded IPA passed its checksum, installer metadata and arm64 iPhoneOS checks in Windows. The minimum deployment version is iOS 17.4. |
 | Build diagnostics | The iOS build uses Swift 5 language mode. Xcode reports a Swift 6 migration warning for the Core Location delegate. The upstream simulator archive also reports its newer simulator deployment target. The release device archive linked and passed the required structure check. |
 | USB probe in this session | Apple’s USB service responded to the Windows worker. It returned zero connected iPhones during the latest check. |
 | Physical iPhone | Pending for all scenarios below. |
@@ -19,6 +19,7 @@ Record iPhone model, iOS version and build, RoutePilot version, wired or untethe
 
 | Scenario | Procedure and expected observation | Status |
 | --- | --- | --- |
+| IPA installation over USB | In iloader choose **Import IPA**, select the verified archive, complete personal signing, and open RoutePilot on the iPhone. | Pending |
 | USB and Trust | On an unlocked phone confirm Trust, detect USB, inspect iOS/model, prepare Apple DDI, then probe DVT. | Pending |
 | USB fixed position | Send a coordinate you can distinguish from your actual location. Verify Apple Maps or a test app reports it, then restore and confirm a fresh real fix. | Pending |
 | USB route and cancel | Play a short GPX route and stop it before the end. Verify progress in your test app and GPS restoration. Repeat by disconnecting USB mid-route and restoring after reconnect. | Pending |
