@@ -1,3 +1,4 @@
 -r requirements.in
 pillow==13.0.0
 pyinstaller==6.21.0
+PySide6-Essentials==6.12.1

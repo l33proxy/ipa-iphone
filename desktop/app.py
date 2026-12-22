@@ -1,374 +1,1021 @@
-"""RoutePilot Windows companion."""
-import json
-import math
-import os
-from pathlib import Path
-from queue import Empty, Queue
-import subprocess
-import sys
-from threading import Thread
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+"""RoutePilot's map-first Windows companion."""
 from datetime import datetime
-import webbrowser
+from pathlib import Path
+from queue import Empty
+import json
+import os
+import sys
+from time import monotonic
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox,
+                               QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
+                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+
 from core.route import Point, Track, read_gpx, write_gpx
+from desktop.companion_link import LOCAL, RECOVERY, Worker
+from desktop.geography import INITIAL_CENTER, INITIAL_ZOOM, Place, coordinates
+from desktop.interface import button, divider, label, nav_icon, panel, theme
+from desktop.library import Library
+from desktop.map_view import MapView, PlaceSearch
 
-LOCAL = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "RoutePilot"
-SETUP_HELP = "Double-click Windows-Setup.cmd in the extracted Windows bundle. Then select Detect USB."
-RECOVERY = {
-    "ConnectionRefusedError": "Start Apple Mobile Device Service and connect an unlocked iPhone.",
-    "ConnectionFailedToUsbmuxdError": "Install or start Apple Devices or iTunes, then reconnect the unlocked iPhone.",
-    "NoDeviceConnectedError": "Reconnect the unlocked iPhone by USB.",
-    "NotPairedError": "Select Pair / Trust and confirm the Trust prompt on your iPhone.",
-    "PairingDialogResponsePendingError": "Unlock the iPhone and confirm Trust on the phone.",
-    "UserDeniedPairingError": "Reconnect and accept the Trust prompt to establish pairing.",
-    "InvalidServiceError": "Check Developer Mode, mount the developer image, and probe again.",
-    "DeveloperModeIsNotEnabledError": "Enable Developer Mode on the iPhone and confirm after restart.",
-    "TimeoutError": "The device did not respond. Reconnect USB and try Restore GPS.",
-    "RuntimeMissing": SETUP_HELP,
-    "WorkerExited": "Check the Windows setup script and Apple Mobile Device Service, then retry.",
-    "RuntimeError": "Select a currently attached, trusted iPhone and retry.",
-}
-WINDOWS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+VERSION = "0.2.0"
 
 
-class Worker:
-    def __init__(self):
-        self.requests, self.responses = Queue(), Queue()
-        self.process = None
-        Thread(target=self.run, daemon=True).start()
-
-    def run(self):
-        while True:
-            request = self.requests.get()
-            try:
-                if request["op"] == "quit":
-                    if self.process and self.process.poll() is None:
-                        self.process.stdin.close()
-                        try:
-                            self.process.wait(timeout=12)
-                        except subprocess.TimeoutExpired:
-                            self.process.kill()
-                    self.responses.put(("quit", {"ok": True}))
-                    return
-                if self.process is None or self.process.poll() is not None:
-                    python = LOCAL / "runtime" / "Scripts" / "python.exe"
-                    if not python.is_file():
-                        self.responses.put((request["op"], {"ok": False, "error": "RuntimeMissing"}))
-                        continue
-                    self.process = subprocess.Popen(
-                        [str(python), "-u", str(ROOT / "desktop" / "device_worker.py")],
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        text=True, encoding="utf-8", creationflags=WINDOWS_FLAGS
-                    )
-                self.process.stdin.write(json.dumps(request) + "\n")
-                self.process.stdin.flush()
-                response = json.loads(self.process.stdout.readline())
-            except (OSError, ValueError):
-                if self.process and self.process.poll() is None:
-                    self.process.kill()
-                response = {"ok": False, "error": "WorkerExited"}
-            self.responses.put((request["op"], response))
-
-
-class Companion:
-    def __init__(self, root):
-        self.root = root
+class RoutePilot(QMainWindow):
+    def __init__(self, network=True):
+        super().__init__()
+        self.setWindowTitle("RoutePilot")
+        self.setWindowIcon(QIcon(str(ROOT / "assets/RoutePilot.ico")))
+        self.resize(1370, 850)
+        self.setMinimumSize(975, 640)
+        self.library_path = LOCAL / "windows-library.json"
+        self.persistence_error = ""
+        try:
+            self.library = Library.load(self.library_path)
+        except (OSError, TypeError, ValueError, KeyError) as error:
+            self.library = Library()
+            self.persistence_error = f"Local library could not be read ({type(error).__name__}). Import a backup in Settings."
+        self.settings = QSettings("RoutePilot", "Windows")
+        self.restore_needed = self.settings.value("restoreNeeded", False, type=bool)
         self.worker = Worker()
         self.devices = []
-        self.routes = []
-        self.log = []
+        self.diagnostics = []
         self.in_flight = None
+        self.target = None
+        self.session = None
+        self.restore_queued = False
         self.closing = False
-        self.status = tk.StringVar(value="Connect an unlocked iPhone by USB.")
-        self.details = tk.StringVar(value="No device inspected")
-        self.latitude, self.longitude = tk.StringVar(), tk.StringVar()
-        self.speed = tk.StringVar(value="5")
-        self.action_buttons = []
-        self.create_ui()
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        root.after(100, self.poll)
-        root.after(400, lambda: self.send("list"))
-        root.after(1_500, self.observe)
+        self.allow_close = False
+        self.route_draft = []
+        self.search_rows = []
+        self.network_on = network
+        self.search_service = PlaceSearch(self)
+        self.search_service.results.connect(self.show_results)
+        self.search_service.error.connect(self.search_failed)
+        self.build_ui()
+        self.apply_theme()
+        self.set_layer(self.library.preferences["layer"] == "Satellite", persist=False)
+        self.refresh_library()
+        self.update_controls()
+        self.status(self.persistence_error or ("Restore the iPhone location before starting another USB test."
+                                               if self.restore_needed else "Click a place on the map or enter an address."))
+        self.timer = QTimer(self)
+        self.timer.setInterval(90)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start()
+        if network:
+            QTimer.singleShot(350, lambda: self.send("list"))
 
-    def create_ui(self):
-        root = self.root
-        root.title("RoutePilot")
-        root.geometry("810x595")
-        root.minsize(685, 555)
-        main = ttk.Frame(root, padding=20)
-        main.pack(fill="both", expand=True)
-        ttk.Label(main, text="RoutePilot", font=("Segoe UI", 26, "bold")).pack(anchor="w")
-        ttk.Label(main, text="USB location testing for iPhone", font=("Segoe UI", 11)).pack(anchor="w")
-        tabs = ttk.Notebook(main)
-        self.tabs = tabs
-        tabs.pack(fill="both", expand=True, pady=12)
-        device = ttk.Frame(tabs, padding=14)
-        self.device_tab = device
-        routes = ttk.Frame(tabs, padding=14)
-        setup = ttk.Frame(tabs, padding=14)
-        tabs.add(device, text=" Device ")
-        tabs.add(routes, text=" Routes ")
-        tabs.add(setup, text=" Setup ")
-        self.device_box = ttk.Combobox(device, state="readonly", width=27)
-        self.device_box.grid(row=0, column=0, sticky="w", pady=5)
-        self.device_box.bind("<<ComboboxSelected>>", lambda _: self.send("info"))
-        for column, (label, action) in enumerate([
-            ("Detect USB", lambda: self.send("list")),
-            ("Pair / Trust", lambda: self.send("pair")),
-            ("Check device", lambda: self.send("info")),
-        ], 1):
-            self.button(device, label, action).grid(row=0, column=column, padx=4)
-        ttk.Label(device, textvariable=self.details, wraplength=610).grid(row=1, columnspan=4, sticky="w", pady=10)
-        self.button(device, "Mount developer image", lambda: self.send("mount")).grid(row=2, column=0, sticky="w")
-        self.button(device, "Probe developer service", lambda: self.send("probe")).grid(row=2, column=1, columnspan=2)
-        coords = ttk.LabelFrame(device, text="Test location", padding=12)
-        coords.grid(row=3, columnspan=4, sticky="ew", pady=15)
-        for column, (label, variable) in enumerate([("Latitude", self.latitude), ("Longitude", self.longitude)]):
-            ttk.Label(coords, text=label).grid(row=0, column=column, sticky="w")
-            ttk.Entry(coords, textvariable=variable, width=20).grid(row=1, column=column, padx=(0, 8))
-        self.button(coords, "Send test location", self.set_location).grid(row=1, column=2, padx=(4, 8))
-        self.button(coords, "Restore GPS", lambda: self.send("restore")).grid(row=1, column=3)
-        ttk.Button(coords, text="Export coordinates as GPX", command=self.save_point).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        self.route_box = tk.Listbox(routes, height=8, exportselection=False, font=("Segoe UI", 10))
-        self.route_box.pack(fill="both", expand=True)
-        bar = ttk.Frame(routes)
-        bar.pack(fill="x", pady=8)
-        for label, action in [("Import GPX", self.open_route), ("Export GPX", self.save_route),
-                              ("Play over USB", self.play_route), ("Stop / Restore", lambda: self.send("restore"))]:
-            self.button(bar, label, action).pack(side="left", padx=(0, 6))
-        ttk.Label(bar, text="km/h").pack(side="right")
-        ttk.Entry(bar, textvariable=self.speed, width=7).pack(side="right", padx=5)
-        ttk.Button(routes, text="Use first point as test coordinates", command=self.use_first_point).pack(anchor="w")
-        guide = ("1. Install Apple Devices or the desktop iTunes driver.\n"
-                 "2. Double-click Windows-Setup.cmd once from the extracted package.\n"
-                 "3. Unlock the iPhone, plug it in, and confirm Trust.\n"
-                 "4. In Device, select Pair / Trust, mount the developer image, and probe.\n"
-                 "5. For phone-only sessions, use idevice_pair to export a RemotePairing record,\n"
-                 "    import it into RoutePilot on iOS, and connect your local VPN.\n"
-                 "6. Sign the RoutePilot IPA with SideStore. See the installation guide.")
-        ttk.Label(setup, text=guide, justify="left", wraplength=650).pack(anchor="w", pady=5)
-        for label, url in [
-            ("SideStore setup", "https://docs.sidestore.io/docs/installation/install.html"),
-            ("idevice_pair v1.2.0", "https://github.com/jkcoxson/idevice_pair/releases/tag/v1.2.0"),
-        ]:
-            ttk.Button(setup, text=label, command=lambda link=url: webbrowser.open(link)).pack(anchor="w", pady=5)
-        ttk.Button(setup, text="Open pairing utility", command=self.open_pairing_tool).pack(anchor="w", pady=5)
-        ttk.Button(setup, text="Export diagnostic log", command=self.export_log).pack(anchor="w", pady=5)
-        ttk.Label(main, textvariable=self.status, wraplength=715, justify="left").pack(anchor="w")
+    def build_ui(self):
+        shell = QWidget()
+        shell.setObjectName("workspace")
+        shell_row = QHBoxLayout(shell)
+        shell_row.setContentsMargins(0, 0, 0, 0)
+        shell_row.setSpacing(0)
+        self.setCentralWidget(shell)
 
-    def button(self, parent, label, action):
-        button = ttk.Button(parent, text=label, command=action)
-        self.action_buttons.append(button)
-        return button
+        rail, side = panel("rail", (17, 23, 17, 21), 10)
+        rail.setFixedWidth(173)
+        side.addWidget(label("RoutePilot", "brand"))
+        side.addWidget(label("Location testing", "railTag"))
+        side.addSpacing(19)
+        self.nav = QButtonGroup(self)
+        for index, name in enumerate(("Map", "Routes", "Connection", "Settings")):
+            control = button(name, lambda _=False, index=index: self.navigate(index), "nav")
+            control.setCheckable(True)
+            control.setIcon(nav_icon(name))
+            self.nav.addButton(control, index)
+            side.addWidget(control)
+        self.nav.button(0).setChecked(True)
+        side.addStretch()
+        side.addWidget(label("iPhone connection", "railTitle"))
+        self.rail_connection = label("Checking USB…", "railDetail", True)
+        side.addWidget(self.rail_connection)
+        side.addWidget(button("Connection details", lambda: self.navigate(2), "nav"))
+        shell_row.addWidget(rail)
 
-    def send(self, op, **values):
-        if self.in_flight or self.closing:
-            return
-        index = self.device_box.current()
-        if op not in {"list", "status", "ping"} and index < 0:
-            self.status.set("Detect USB and select an iPhone first.")
-            return
-        if index >= 0:
-            values["serial"] = self.devices[index]
-        self.in_flight = op
-        if op != "status":
-            self.status.set("Waiting for " + op + "…")
-            for button in self.action_buttons:
-                button.state(["disabled"])
-        self.worker.requests.put({"op": op, **values})
+        content = QWidget()
+        content_column = QVBoxLayout(content)
+        content_column.setContentsMargins(19, 15, 19, 15)
+        content_column.setSpacing(11)
+        shell_row.addWidget(content, 1)
+        header = QHBoxLayout()
+        header.addWidget(label("Map workspace", "heading"))
+        header.addStretch()
+        self.connection_badge = label("USB CHECK", "badge")
+        header.addWidget(self.connection_badge)
+        content_column.addLayout(header)
 
-    def poll(self):
+        toolbar, toolbar_column = panel("toolbar", (9, 8, 9, 8), 6)
+        self.search_toolbar = toolbar
+        self.search_toolbar.setFixedHeight(56)
+        toolbar_row = QHBoxLayout()
+        toolbar_row.setSpacing(7)
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Search an address, a place, or latitude, longitude")
+        self.search_box.setAccessibleName("Search addresses or coordinates")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.setMaxLength(240)
+        self.search_box.returnPressed.connect(self.lookup)
+        toolbar_row.addWidget(self.search_box, 1)
+        self.search_button = button("Search", self.lookup, "primary")
+        toolbar_row.addWidget(self.search_button)
+        self.street = button("Street", lambda: self.set_layer(False), "segment")
+        self.satellite = button("Satellite", lambda: self.set_layer(True), "segment")
+        layers = QButtonGroup(self)
+        for control in (self.street, self.satellite):
+            control.setCheckable(True)
+            layers.addButton(control)
+            toolbar_row.addWidget(control)
+        self.layers = layers
+        toolbar_column.addLayout(toolbar_row)
+        self.results = QListWidget()
+        self.results.setAccessibleName("Place search results")
+        self.results.setMaximumHeight(154)
+        self.results.itemActivated.connect(self.use_result)
+        self.results.itemClicked.connect(self.use_result)
+        self.results.hide()
+        toolbar_column.addWidget(self.results)
+        content_column.addWidget(toolbar)
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=lambda: self.search_box.setFocus())
+
+        center = QHBoxLayout()
+        center.setSpacing(11)
+        map_frame = QWidget()
+        map_frame.setObjectName("mapFrame")
+        overlay = QGridLayout(map_frame)
+        overlay.setContentsMargins(0, 0, 0, 0)
+        self.map = MapView(LOCAL / "map-tile-cache")
+        self.map.tiles.enabled = self.network_on
+        overlay.addWidget(self.map, 0, 0)
+        self.map.chosen.connect(lambda point: self.choose(Place("Dropped pin", point)))
+        self.map.credits.connect(self.display_credits)
+        zoom_tools = QWidget()
+        zoom_layout = QVBoxLayout(zoom_tools)
+        zoom_layout.setContentsMargins(11, 11, 11, 11)
+        zoom_layout.setSpacing(5)
+        for text, description, action in (
+            ("+", "Zoom in", lambda: self.map.zoom_by(1)),
+            ("−", "Zoom out", lambda: self.map.zoom_by(-1)),
+            ("⌖", "Center on destination", self.center_on_selection),
+        ):
+            control = button(text, action, "mapButton")
+            control.setAccessibleName(description)
+            control.setToolTip(description)
+            zoom_layout.addWidget(control)
+        overlay.addWidget(zoom_tools, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.attribution = QLabel()
+        self.attribution.setObjectName("credit")
+        self.attribution.setOpenExternalLinks(True)
+        overlay.addWidget(self.attribution, 0, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft)
+        center.addWidget(map_frame, 1)
+
+        self.inspector = QStackedWidget()
+        self.inspector.setFixedWidth(313)
+        for page in (self.map_page(), self.routes_page(), self.connection_page(), self.settings_page()):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(page)
+            self.inspector.addWidget(scroll)
+        center.addWidget(self.inspector)
+        content_column.addLayout(center, 1)
+
+        footer, footer_column = panel("footer", (12, 8, 12, 8))
+        footer_row = QHBoxLayout()
+        self.status_label = label("", "muted")
+        self.status_label.setAccessibleName("Current status")
+        footer_row.addWidget(self.status_label, 1)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 1000)
+        self.progress.setFixedWidth(95)
+        self.progress.hide()
+        footer_row.addWidget(self.progress)
+        self.pause_button = button("Pause", self.toggle_pause)
+        self.pause_button.hide()
+        footer_row.addWidget(self.pause_button)
+        self.stop_button = button("Restore GPS", self.stop_session, "danger")
+        footer_row.addWidget(self.stop_button)
+        footer_column.addLayout(footer_row)
+        content_column.addWidget(footer)
+
+    def map_page(self):
+        frame, body = panel()
+        body.addWidget(label("Destination", "section"))
+        self.place_name = label("Choose a location", "heading", True)
+        body.addWidget(self.place_name)
+        self.place_detail = label("Search by address or click the map to place a pin.", "muted", True)
+        body.addWidget(self.place_detail)
+        points = QHBoxLayout()
+        self.lat, self.lon = QLineEdit(), QLineEdit()
+        self.lat.setPlaceholderText("Latitude")
+        self.lon.setPlaceholderText("Longitude")
+        self.lat.setAccessibleName("Latitude")
+        self.lon.setAccessibleName("Longitude")
+        points.addWidget(self.lat)
+        points.addWidget(self.lon)
+        body.addLayout(points)
+        self.lon.returnPressed.connect(self.use_coordinates)
+        actions = QHBoxLayout()
+        actions.addWidget(button("Set coordinates", self.use_coordinates))
+        self.save_button = button("Save", self.save_place)
+        actions.addWidget(self.save_button)
+        body.addLayout(actions)
+        body.addWidget(divider())
+        body.addWidget(label("Run a test", "section"))
+        self.mode = QComboBox()
+        self.mode.setAccessibleName("Test target")
+        self.mode.addItems(["Isolated preview", "iPhone · USB"])
+        self.mode.currentIndexChanged.connect(self.update_controls)
+        body.addWidget(self.mode)
+        self.mode_detail = label("", "muted", True)
+        body.addWidget(self.mode_detail)
+        self.start_button = button("Start preview", self.start_point, "primary")
+        body.addWidget(self.start_button)
+        body.addWidget(divider())
+        self.places_switch = QComboBox()
+        self.places_switch.addItems(["Saved locations", "Recent locations"])
+        self.places_switch.currentIndexChanged.connect(self.refresh_places)
+        body.addWidget(self.places_switch)
+        self.locations = QListWidget()
+        self.locations.setMinimumHeight(100)
+        self.locations.itemClicked.connect(self.activate_place)
+        self.locations.itemActivated.connect(self.activate_place)
+        body.addWidget(self.locations, 1)
+        body.addWidget(button("Remove saved location", self.remove_place))
+        return frame
+
+    def routes_page(self):
+        frame, body = panel()
+        body.addWidget(label("Routes", "heading"))
+        body.addWidget(label("Preview a GPX track or build a route from map pins.", "muted", True))
+        controls = QHBoxLayout()
+        controls.addWidget(button("Import GPX", self.import_gpx, "primary"))
+        controls.addWidget(button("Export", self.export_route))
+        body.addLayout(controls)
+        self.routes = QListWidget()
+        self.routes.setMinimumHeight(100)
+        self.routes.currentRowChanged.connect(self.preview_route)
+        body.addWidget(self.routes, 1)
+        self.route_summary = label("Select a route to preview it.", "muted", True)
+        body.addWidget(self.route_summary)
+        play = QHBoxLayout()
+        self.play_button = button("Play route", self.start_route, "primary")
+        play.addWidget(self.play_button)
+        play.addWidget(button("Restart", self.restart_route))
+        body.addLayout(play)
+        edit = QHBoxLayout()
+        edit.addWidget(button("Rename", self.rename_route))
+        edit.addWidget(button("Duplicate", self.duplicate_route))
+        edit.addWidget(button("Delete", self.remove_route, "danger"))
+        body.addLayout(edit)
+        body.addWidget(divider())
+        body.addWidget(label("Build from pins", "section"))
+        self.draft_name = QLineEdit()
+        self.draft_name.setPlaceholderText("Route name")
+        body.addWidget(self.draft_name)
+        self.draft = QListWidget()
+        self.draft.setMinimumHeight(90)
+        body.addWidget(self.draft)
+        draft_actions = QHBoxLayout()
+        draft_actions.addWidget(button("Add map pin", self.add_waypoint))
+        draft_actions.addWidget(button("↑", lambda: self.move_waypoint(-1)))
+        draft_actions.addWidget(button("↓", lambda: self.move_waypoint(1)))
+        draft_actions.addWidget(button("Remove", self.remove_waypoint))
+        body.addLayout(draft_actions)
+        body.addWidget(button("Save new route", self.save_draft))
+        return frame
+
+    def connection_page(self):
+        frame, body = panel()
+        body.addWidget(label("iPhone connection", "heading", True))
+        self.phone_details = label("Connect an unlocked iPhone by USB.", "muted", True)
+        body.addWidget(self.phone_details)
+        self.phone_list = QComboBox()
+        self.phone_list.setAccessibleName("Connected iPhone")
+        self.phone_list.currentIndexChanged.connect(self.select_phone)
+        body.addWidget(self.phone_list)
+        row = QHBoxLayout()
+        row.addWidget(button("Detect USB", lambda: self.send("list"), "primary"))
+        row.addWidget(button("Pair / Trust", lambda: self.send("pair")))
+        body.addLayout(row)
+        body.addWidget(button("Mount developer image", lambda: self.send("mount")))
+        body.addWidget(button("Probe developer service", lambda: self.send("probe")))
+        body.addWidget(button("Restore normal GPS", self.restore_gps, "danger"))
+        body.addWidget(divider())
+        body.addWidget(label("Phone setup", "section"))
+        body.addWidget(button("Open pairing utility", self.open_pairing))
+        body.addWidget(button("SideStore installation guide", lambda: QDesktopServices.openUrl(
+            QUrl("https://docs.sidestore.io/docs/installation/install.html"))))
+        body.addWidget(button("Export diagnostic log", self.export_log))
+        body.addStretch()
+        return frame
+
+    def settings_page(self):
+        frame, body = panel()
+        body.addWidget(label("Settings", "heading"))
+        self.appearance = self.preferences_combo(body, "Appearance", "theme", ["System", "Light", "Dark"])
+        self.distance_units = self.preferences_combo(body, "Distance units", "distance", ["Kilometers", "Miles"])
+        body.addWidget(label("Route speed", "section"))
+        speed = QDoubleSpinBox()
+        speed.setRange(0.5, 300)
+        speed.setDecimals(1)
+        speed.setSuffix(" km/h")
+        speed.setValue(self.library.preferences["speed"])
+        speed.editingFinished.connect(lambda: self.set_preference("speed", speed.value()))
+        self.speed = speed
+        body.addWidget(speed)
+        body.addWidget(divider())
+        body.addWidget(label("Local data", "section"))
+        body.addWidget(button("Export library backup", self.export_library))
+        body.addWidget(button("Import library backup", self.import_library))
+        body.addWidget(button("Clear recent locations", self.clear_recent))
+        body.addWidget(button("Reset map view", lambda: self.map.focus_on(INITIAL_CENTER, INITIAL_ZOOM)))
+        body.addStretch()
+        body.addWidget(label(f"RoutePilot {VERSION} · GPL-3.0", "muted"))
+        body.addWidget(label("Street tiles and online search use OpenStreetMap data. Satellite imagery uses USGS and NASA sources.", "muted", True))
+        return frame
+
+    def preferences_combo(self, layout, title, key, values):
+        layout.addWidget(label(title, "section"))
+        item = QComboBox()
+        item.addItems(values)
+        item.setCurrentText(self.library.preferences[key])
+        item.currentTextChanged.connect(lambda value: self.set_preference(key, value))
+        layout.addWidget(item)
+        return item
+
+    def navigate(self, page):
+        self.inspector.setCurrentIndex(page)
+        self.nav.button(page).setChecked(True)
+
+    def apply_theme(self):
+        requested = self.library.preferences["theme"]
+        scheme = QApplication.styleHints().colorScheme()
+        dark = requested == "Dark" or requested == "System" and scheme == Qt.ColorScheme.Dark
+        self.setStyleSheet(theme(dark))
+        self.map.dark = dark
+        self.map.update()
+
+    def set_layer(self, satellite, persist=True):
+        self.street.setChecked(not satellite)
+        self.satellite.setChecked(satellite)
+        self.map.set_layer(satellite)
+        if persist:
+            self.set_preference("layer", "Satellite" if satellite else "Street")
+
+    def set_preference(self, key, value):
+        self.library.preferences[key] = value
+        self.persist()
+        if key == "theme":
+            self.apply_theme()
+        if key in {"distance", "speed"}:
+            self.route_info()
+
+    def display_credits(self, text):
+        self.attribution.setText(text.replace("<a href=", '<a style="color:#08756d" href='))
+
+    def status(self, text):
+        self.status_label.setText(text)
+        self.status_label.setToolTip(text)
+
+    def persist(self):
+        if self.persistence_error:
+            self.status(self.persistence_error)
+            return False
         try:
-            while True:
-                op, response = self.worker.responses.get_nowait()
-                if op == "quit":
-                    self.root.destroy()
-                    return
-                self.in_flight = None
-                if self.closing:
-                    continue
-                for button in self.action_buttons:
-                    button.state(["!disabled"])
-                self.handle(op, response)
-        except Empty:
-            self.root.after(70, self.poll)
+            self.library.save(self.library_path)
+        except (OSError, ValueError) as error:
+            self.status(f"Could not save local data. {error}")
+            return False
+        return True
 
-    def handle(self, op, response):
-        if not response["ok"]:
-            error = response["error"]
-            self.note(op + " failed (" + error + ").")
-            self.status.set(RECOVERY.get(error, f"{op.capitalize()} failed ({error}). Recheck Trust, USB and the image."))
+    def lookup(self):
+        text = self.search_box.text().strip()
+        if not text:
             return
-        data = response["result"]
-        if op != "status":
-            self.note(op + " succeeded.")
-        if op == "list":
-            self.devices = data
-            self.device_box["values"] = [f"USB iPhone {i + 1}" for i in range(len(data))]
-            self.details.set("No device inspected")
-            if data:
-                self.device_box.current(0)
-                self.send("info")
-            else:
-                self.device_box.set("")
-                self.status.set("No Apple mobile device detected over USB.")
-        elif op in {"info", "pair", "mount"}:
-            modes = {True: "enabled", False: "off", None: "not reported"}
-            ddi = {True: "reported mounted", False: "none reported", None: "unknown"}
-            self.details.set(f"{data['model']}  |  iOS {data['version']}  |  "
-                             f"{'Trusted' if data['paired'] else 'Trust needed'}\n"
-                             f"Developer Mode {modes[data['mode']]}  ·  Image {ddi[data['ddi']]}")
-            self.status.set("Mount the developer image before probing the location service."
-                            if op != "mount" else "Image preparation completed. Probe the developer service.")
-        elif op == "restore":
-            self.status.set("Restore command sent. Confirm a real fix in Maps.")
-        elif op == "probe":
-            self.status.set("Developer location channel opened.")
-        elif op in {"set", "play"}:
-            self.status.set("Device simulation active. Keep USB connected and use Restore GPS when finished.")
-        if op == "status" and data and data.get("failure"):
-            self.status.set("Session interrupted (" + data["failure"] + "). Reconnect and use Restore GPS.")
-        if op == "status" and data and self.status.get().startswith("Device simulation active") and not data["connected"]:
-            self.status.set("Session ended. Check the iPhone’s real location.")
-
-    def note(self, message):
-        self.log.append(datetime.now().isoformat(timespec="seconds") + " " + message)
-        self.log = self.log[-250:]
-
-    def open_pairing_tool(self):
-        tool = LOCAL / "idevice_pair.exe"
-        if not tool.is_file():
-            self.status.set(SETUP_HELP)
-            return
-        try:
-            subprocess.Popen([str(tool)])
-        except OSError:
-            self.status.set("The pairing utility could not start. Run Windows setup again.")
-
-    def observe(self):
-        if self.worker.process and self.worker.process.poll() is None:
-            self.send("status")
-        if not self.closing:
-            self.root.after(1_500, self.observe)
-
-    def set_location(self):
-        try:
-            point = Point(float(self.latitude.get()), float(self.longitude.get()))
-            self.send("set", lat=point.lat, lon=point.lon)
-        except ValueError as exc:
-            messagebox.showerror("Coordinate error", str(exc))
-
-    def save_point(self):
-        try:
-            point = Point(float(self.latitude.get()), float(self.longitude.get()))
-        except ValueError as exc:
-            messagebox.showerror("Coordinate error", str(exc))
-            return
-        self.export_track("Test location", Track([point]))
-
-    def use_first_point(self):
-        route = self.selected_route()
-        if route is None:
-            return
-        point = route[1].points[0]
-        self.latitude.set(str(point.lat))
-        self.longitude.set(str(point.lon))
-        self.tabs.select(self.device_tab)
-        self.status.set("Imported coordinates are ready to send.")
-
-    def open_route(self):
-        path = filedialog.askopenfilename(filetypes=[("GPX files", "*.gpx")])
-        if path:
+        if "," in text:
             try:
-                for name, track in read_gpx(path):
-                    self.routes.append((name, track))
-                    self.route_box.insert("end", f"{name}  ·  {len(track.points):,} points  ·  {track.meters / 1000:.2f} km")
-            except (ValueError, OSError) as exc:
-                messagebox.showerror("GPX import failed", str(exc))
+                point = coordinates(text)
+                self.hide_results()
+                self.choose(Place("Entered coordinates", point), focus=True)
+                return
+            except ValueError:
+                pass
+        self.search_button.setEnabled(False)
+        self.status("Searching OpenStreetMap places…")
+        self.search_service.search(text)
+
+    def show_results(self, places):
+        self.search_button.setEnabled(True)
+        self.results.clear()
+        self.search_rows = places
+        for place in places:
+            self.results.addItem(place.name + ("  ·  " + place.detail if place.detail else ""))
+        self.results.setVisible(bool(places))
+        self.search_toolbar.setFixedHeight(56 + min(150, len(places) * 36 + 10) if places else 56)
+        if places:
+            self.results.setCurrentRow(0)
+            self.results.setFocus()
+        self.status("Choose a result · © OpenStreetMap contributors" if places else "No matching places. Try another address or enter coordinates.")
+
+    def search_failed(self, message):
+        self.search_button.setEnabled(True)
+        self.hide_results()
+        self.status(message)
+
+    def hide_results(self):
+        self.results.hide()
+        self.search_toolbar.setFixedHeight(56)
+
+    def use_result(self, item):
+        index = self.results.row(item)
+        if 0 <= index < len(self.search_rows):
+            self.choose(self.search_rows[index], focus=True)
+            self.hide_results()
+
+    def use_coordinates(self):
+        try:
+            point = Point(float(self.lat.text()), float(self.lon.text()))
+            self.choose(Place("Entered coordinates", point), focus=True)
+        except ValueError as error:
+            self.status(str(error))
+
+    def choose(self, place, focus=False):
+        self.target = place
+        self.map.destination = place.point
+        self.place_name.setText(place.name)
+        self.place_detail.setText(place.detail or "Destination pin")
+        self.lat.setText(f"{place.point.lat:.6f}")
+        self.lon.setText(f"{place.point.lon:.6f}")
+        if focus:
+            self.navigate(0)
+            self.map.focus_on(place.point, max(14, self.map.zoom))
+        self.update_controls()
+        self.map.update()
+
+    def center_on_selection(self):
+        self.map.focus_on(self.target.point if self.target else INITIAL_CENTER, None if self.target else INITIAL_ZOOM)
+
+    def refresh_library(self):
+        self.refresh_places()
+        self.refresh_routes()
+
+    def refresh_places(self):
+        rows = self.library.saved if self.places_switch.currentIndex() == 0 else self.library.recent
+        self.locations.clear()
+        for place in rows:
+            item = QListWidgetItem(place.name)
+            item.setToolTip(f"{place.point.lat:.6f}, {place.point.lon:.6f}")
+            self.locations.addItem(item)
+        if not rows:
+            empty = QListWidgetItem("No locations yet")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.locations.addItem(empty)
+
+    def activate_place(self, item):
+        rows = self.library.saved if self.places_switch.currentIndex() == 0 else self.library.recent
+        if 0 <= self.locations.row(item) < len(rows):
+            self.choose(rows[self.locations.row(item)], focus=True)
+
+    def save_place(self):
+        if self.target is None:
+            return
+        if not any(place.point == self.target.point for place in self.library.saved):
+            self.library.saved.insert(0, self.target)
+        if self.persist():
+            self.places_switch.setCurrentIndex(0)
+            self.refresh_places()
+            self.status("Location saved.")
+
+    def remove_place(self):
+        row = self.locations.currentRow()
+        if self.places_switch.currentIndex() == 0 and 0 <= row < len(self.library.saved):
+            self.library.saved.pop(row)
+            self.persist()
+            self.refresh_places()
+
+    def refresh_routes(self, index=-1):
+        self.routes.blockSignals(True)
+        self.routes.clear()
+        for name, _ in self.library.routes:
+            self.routes.addItem(name)
+        self.routes.setCurrentRow(index)
+        self.routes.blockSignals(False)
+        self.preview_route(index)
 
     def selected_route(self):
-        selected = self.route_box.curselection()
-        if not selected:
-            self.status.set("Select an imported route first.")
-            return None
-        return self.routes[selected[0]]
+        index = self.routes.currentRow()
+        return self.library.routes[index] if 0 <= index < len(self.library.routes) else None
 
-    def save_route(self):
+    def preview_route(self, _):
         route = self.selected_route()
-        if route is not None:
-            self.export_track(*route)
+        if not self.session:
+            self.map.path = route[1].points if route else []
+            if route:
+                first = route[1].points[0]
+                length = route[1].meters
+                zoom = 16 if length < 1600 else 13 if length < 9000 else 9
+                self.map.focus_on(first, zoom)
+            else:
+                self.map.update()
+        self.route_info()
+        self.update_controls()
 
-    def export_track(self, name, track):
-        path = filedialog.asksaveasfilename(defaultextension=".gpx", filetypes=[("GPX files", "*.gpx")])
+    def route_info(self):
+        route = self.selected_route()
+        if not route:
+            self.route_summary.setText("Select a route to preview it.")
+            return
+        track = route[1]
+        miles = self.library.preferences["distance"] == "Miles"
+        distance = f"{track.meters / (1609.344 if miles else 1000):.2f} {'mi' if miles else 'km'}"
+        seconds = int(track.meters / (self.library.preferences["speed"] / 3.6))
+        self.route_summary.setText(f"{distance}   ·   {len(track.points):,} points   ·   {seconds // 60}m {seconds % 60:02d}s")
+
+    def import_gpx(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import GPX", "", "GPX routes (*.gpx)")
         if path:
             try:
-                write_gpx(path, name, track)
-            except OSError:
-                messagebox.showerror("GPX export failed", "Choose a writable file.")
+                index = len(self.library.routes)
+                self.library.routes.extend(read_gpx(path))
+                self.persist()
+                self.refresh_routes(index)
+            except (ValueError, OSError) as error:
+                self.status(str(error))
 
-    def play_route(self):
+    def export_route(self):
+        route = self.selected_route()
+        if route is None and self.target:
+            route = (self.target.name, Track([self.target.point]))
+        if route is None:
+            self.status("Select a route or choose a destination first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export GPX", "RoutePilot.gpx", "GPX routes (*.gpx)")
+        if path:
+            try:
+                write_gpx(path, *route)
+                self.status("GPX exported.")
+            except OSError as error:
+                self.status(str(error))
+
+    def rename_route(self):
         route = self.selected_route()
         if route is None:
             return
-        try:
-            kmh = float(self.speed.get())
-            if not math.isfinite(kmh) or not 0.5 <= kmh <= 300:
-                raise ValueError()
-        except ValueError:
-            messagebox.showerror("Invalid speed", "Enter a speed from 0.5 to 300 km/h.")
-            return
-        track = route[1]
-        speed = kmh / 3.6
-        duration = track.meters / speed
-        if duration > 86_400:
-            messagebox.showerror("Route too long", "Choose a route under 24 hours at the selected speed.")
-            return
-        step = max(1, math.ceil(duration / 14_400))
-        times = [*range(0, math.ceil(duration), step), duration]
-        samples = [(elapsed, p.lat, p.lon) for elapsed in times for p in [track.sample(elapsed * speed)]]
-        self.send("play", samples=samples)
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self, "Rename route", "Route name", text=route[0])
+        if ok and name.strip():
+            index = self.routes.currentRow()
+            self.library.routes[index] = (name.strip()[:160], route[1])
+            self.persist()
+            self.refresh_routes(index)
 
-    def export_log(self):
-        path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text files", "*.txt")])
+    def duplicate_route(self):
+        route = self.selected_route()
+        if route:
+            self.library.routes.append(((route[0] + " copy")[:160], route[1]))
+            self.persist()
+            self.refresh_routes(len(self.library.routes) - 1)
+
+    def remove_route(self):
+        route = self.selected_route()
+        if route and QMessageBox.question(self, "Delete route", f"Delete “{route[0]}” from this PC?") == QMessageBox.StandardButton.Yes:
+            self.library.routes.pop(self.routes.currentRow())
+            self.persist()
+            self.refresh_routes()
+
+    def refresh_draft(self, row=-1):
+        self.draft.clear()
+        for place in self.route_draft:
+            self.draft.addItem(place.name + f" · {place.point.lat:.4f}, {place.point.lon:.4f}")
+        self.draft.setCurrentRow(row)
+        if not self.session:
+            self.map.path = [place.point for place in self.route_draft]
+            self.map.update()
+
+    def add_waypoint(self):
+        if self.target:
+            self.route_draft.append(self.target)
+            self.refresh_draft(len(self.route_draft) - 1)
+        else:
+            self.status("Choose a map destination before adding a waypoint.")
+
+    def move_waypoint(self, delta):
+        index = self.draft.currentRow()
+        if 0 <= index < len(self.route_draft) and 0 <= index + delta < len(self.route_draft):
+            self.route_draft.insert(index + delta, self.route_draft.pop(index))
+            self.refresh_draft(index + delta)
+
+    def remove_waypoint(self):
+        index = self.draft.currentRow()
+        if 0 <= index < len(self.route_draft):
+            self.route_draft.pop(index)
+            self.refresh_draft(min(index, self.draft.count() - 2))
+
+    def save_draft(self):
+        if len(self.route_draft) < 2:
+            self.status("Add at least two waypoints.")
+            return
+        name = self.draft_name.text().strip()[:160] or "Untitled route"
+        self.library.routes.append((name, Track(place.point for place in self.route_draft)))
+        if self.persist():
+            self.route_draft.clear()
+            self.refresh_draft()
+            self.draft_name.clear()
+            self.refresh_routes(len(self.library.routes) - 1)
+
+    def export_library(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export library", "RoutePilot-Windows-backup.json", "JSON (*.json)")
         if path:
             try:
-                Path(path).write_text("\n".join(["RoutePilot 0.1.0", *self.log]) + "\n", encoding="utf-8")
-            except OSError:
-                messagebox.showerror("Export failed", "Choose a writable file.")
+                self.library.save(Path(path))
+                self.status("Local library exported.")
+            except (ValueError, OSError) as error:
+                self.status(str(error))
 
-    def close(self):
-        self.closing = True
-        self.status.set("Closing the developer session…")
-        self.worker.requests.put({"op": "quit"})
+    def import_library(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import library", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            replacement = Library.load(Path(path))
+        except (OSError, KeyError, TypeError, ValueError):
+            self.status("This file is not a RoutePilot Windows library.")
+            return
+        if QMessageBox.question(self, "Replace library", "Replace this PC’s saved locations, routes, and settings?") != QMessageBox.StandardButton.Yes:
+            return
+        self.library = replacement
+        self.persistence_error = ""
+        self.persist()
+        self.appearance.setCurrentText(replacement.preferences["theme"])
+        self.distance_units.setCurrentText(replacement.preferences["distance"])
+        self.speed.setValue(replacement.preferences["speed"])
+        self.set_layer(replacement.preferences["layer"] == "Satellite", persist=False)
+        self.apply_theme()
+        self.refresh_library()
+
+    def clear_recent(self):
+        if QMessageBox.question(self, "Clear history", "Clear recent locations on this PC?") == QMessageBox.StandardButton.Yes:
+            self.library.recent.clear()
+            self.persist()
+            self.refresh_places()
 
 
-if __name__ == "__main__":
-    if "--version" in sys.argv:
-        # A deliberately isolated health flag for packaging verification.
-        if len(sys.argv) == 3:
-            Path(sys.argv[2]).write_text("RoutePilot 0.1.0\n", encoding="ascii")
+    def selected_serial(self):
+        index = self.phone_list.currentIndex()
+        return self.devices[index] if 0 <= index < len(self.devices) else None
+
+    def select_phone(self, *_):
+        if not self.session and self.selected_serial() and not self.in_flight:
+            self.send("info")
+        self.update_controls()
+
+    def mark_restore(self, required):
+        self.restore_needed = required
+        self.settings.setValue("restoreNeeded", required)
+        self.settings.sync()
+
+    def send(self, operation, **fields):
+        if self.in_flight or self.allow_close:
+            return False
+        if self.session and self.session["phone"] and operation in {"pair", "probe", "mount", "list"}:
+            self.status("Restore the iPhone’s location before starting a new connection operation.")
+            return False
+        serial = self.selected_serial()
+        if operation not in {"list", "quit"} and not serial:
+            self.status("Select a connected iPhone in Connection.")
+            self.navigate(2)
+            return False
+        if serial:
+            fields["serial"] = serial
+        self.in_flight = operation
+        self.worker.requests.put({"op": operation, **fields})
+        response = {"list": "Detecting iPhone over USB…", "pair": "Unlock your iPhone and tap Trust if prompted.",
+                    "mount": "Preparing the Apple developer image…", "probe": "Connecting to Apple’s developer service…",
+                    "restore": "Sending the GPS restore command…", "info": "Reading iPhone information…"}
+        if operation in response:
+            self.status(response[operation])
+        self.update_controls()
+        return True
+
+    def tick(self):
+        try:
+            while True:
+                operation, response = self.worker.responses.get_nowait()
+                self.in_flight = None
+                if operation == "quit":
+                    self.allow_close = True
+                    self.close()
+                    return
+                self.handle_reply(operation, response)
+        except Empty:
+            pass
+        if self.restore_queued and not self.in_flight:
+            self.restore_queued = False
+            if not self.send("restore") and self.closing:
+                self.finish_close()
+        if self.closing and not self.in_flight and not self.restore_queued:
+            self.finish_close()
+            return
+        self.update_playback()
+
+    def handle_reply(self, operation, response):
+        if not response.get("ok"):
+            code = response.get("error", "UnknownError")
+            self.record(f"{operation} failed ({code})")
+            if operation == "list":
+                self.rail_connection.setText("USB service unavailable")
+                self.connection_badge.setText("USB unavailable")
+            if operation in {"restore", "set"}:
+                self.session = None
+                self.map.test = None
+                self.map.update()
+                self.mark_restore(True)
+            self.status(RECOVERY.get(code, f"{operation.capitalize()} failed ({code}). Check iPhone Trust and Developer Mode."))
+            self.update_controls()
+            return
+        data = response.get("result")
+        if operation != "set":
+            self.record(f"{operation} completed")
+        if operation == "list":
+            old = self.selected_serial()
+            self.devices = data
+            self.phone_list.blockSignals(True)
+            self.phone_list.clear()
+            for index in range(len(data)):
+                self.phone_list.addItem(f"USB iPhone {index + 1}")
+            if old in data:
+                self.phone_list.setCurrentIndex(data.index(old))
+            self.phone_list.blockSignals(False)
+            if data:
+                self.connection_badge.setText(f"{len(data)} iPhone connected" if len(data) == 1 else f"{len(data)} iPhones connected")
+                self.rail_connection.setText("iPhone detected by USB")
+                if not self.closing and not self.restore_queued:
+                    self.send("info")
+            else:
+                self.connection_badge.setText("iPhone disconnected")
+                self.rail_connection.setText("Connect an unlocked iPhone")
+                self.phone_details.setText("Apple USB service is reachable. Reconnect and unlock your iPhone.")
+                self.status("No iPhone detected. Check Apple Devices and tap Trust on the phone if prompted.")
+        elif operation in {"info", "pair", "mount"}:
+            modes = {True: "Enabled", False: "Off", None: "Unknown"}
+            ddi = {True: "Mounted", False: "Missing", None: "Unknown"}
+            trust = "Trusted" if data["paired"] else "Trust needed"
+            self.phone_details.setText(f"{data['model'] or 'iPhone'} · iOS {data['version']}\n{trust} · Developer Mode {modes[data['mode']]}\nDeveloper image {ddi[data['ddi']]}")
+            self.rail_connection.setText(f"iOS {data['version']} · {trust}")
+            self.status("Developer image preparation completed." if operation == "mount" else f"iPhone inspected · {trust.lower()}.")
+        elif operation == "probe":
+            self.status("Apple’s developer location channel is reachable.")
+            self.rail_connection.setText("Developer service reached")
+        elif operation == "set":
+            if self.session and self.session["phone"]:
+                session = self.session
+                if session["started"] is None:
+                    session["started"] = monotonic()
+                self.display_test(session["sent"])
+                if session["ending"]:
+                    self.finish_route_after_delay(session)
+        elif operation == "restore":
+            self.mark_restore(False)
+            self.map.test = None
+            self.map.update()
+            self.status("GPS restore command sent. Confirm a fresh fix on the iPhone.")
+            if not self.closing and hasattr(self, "restart_pending") and self.restart_pending:
+                route = self.restart_pending
+                self.restart_pending = None
+                self.launch(route[0], route[1])
+        self.update_controls()
+
+    def update_controls(self, *_):
+        if not hasattr(self, "stop_button"):
+            return
+        phone = self.mode.currentIndex() == 1
+        usb_ready = self.selected_serial() is not None and not self.in_flight and not self.restore_needed
+        idle = not self.session and not self.closing and not self.restore_queued
+        enabled = idle and (not phone or usb_ready)
+        self.mode.setEnabled(idle)
+        self.phone_list.setEnabled(not self.session and not self.in_flight)
+        self.save_button.setEnabled(self.target is not None)
+        self.start_button.setEnabled(enabled and self.target is not None)
+        self.start_button.setText("Apply to iPhone" if phone else "Start preview")
+        self.mode_detail.setText("Uses the paired Apple developer service. Restore GPS when finished." if phone
+                                 else "Shows test positions on this map.")
+        self.play_button.setText("Play on iPhone" if phone else "Preview route")
+        self.play_button.setEnabled(enabled and self.selected_route() is not None)
+        self.stop_button.setText("Stop preview" if self.session and not self.session["phone"] else "Restore GPS")
+        self.stop_button.setEnabled(bool(self.session or self.restore_needed or self.selected_serial()) and not self.closing)
+        route_active = self.session is not None and self.session["track"] is not None
+        self.pause_button.setVisible(route_active)
+        self.progress.setVisible(route_active)
+        self.pause_button.setText("Resume" if route_active and self.session["paused"] else "Pause")
+
+    def start_point(self):
+        if self.target and self.launch(self.target.name, None, self.target.point):
+            self.library.recent = [self.target] + [p for p in self.library.recent if p.point != self.target.point][:14]
+            self.persist()
+            self.refresh_places()
+
+    def start_route(self):
+        selected = self.selected_route()
+        if selected:
+            self.launch(*selected)
+
+    def launch(self, name, track, point=None):
+        phone = self.mode.currentIndex() == 1
+        if self.session or self.closing or self.restore_queued:
+            return False
+        if phone and (not self.selected_serial() or self.in_flight or self.restore_needed):
+            self.status("Connect your iPhone and finish any pending GPS restoration first.")
+            return False
+        start = track.points[0] if track else point
+        speed = self.library.preferences["speed"] / 3.6
+        self.progress.setValue(0)
+        self.session = {"name": name, "track": track, "speed": speed, "phone": phone, "paused": False, "elapsed": 0,
+                        "started": None if phone else monotonic(), "sent": start,
+                        "last_send": monotonic(), "ending": False}
+        if track:
+            self.map.path = track.points
+            self.map.focus_on(start)
+        if phone:
+            self.mark_restore(True)
+            if not self.send("set", lat=start.lat, lon=start.lon):
+                self.session = None
+                self.mark_restore(False)
+                self.update_controls()
+                return False
+            self.status(f"Opening iPhone test · {name}")
         else:
-            print("RoutePilot 0.1.0")
-    elif "--smoke-test" in sys.argv and len(sys.argv) == 3:
-        root = tk.Tk()
-        companion = Companion(root)
-        root.update_idletasks()
-        Path(sys.argv[2]).write_text(root.title(), encoding="ascii")
-        root.destroy()
-    elif "--runtime-smoke" in sys.argv and len(sys.argv) == 3:
+            self.display_test(start)
+        self.update_controls()
+        return True
+
+    def display_test(self, point):
+        if self.session is None:
+            return
+        self.map.test = point
+        self.map.update()
+        kind = "iPhone test" if self.session["phone"] else "Isolated preview"
+        self.status(f"{kind} · {self.session['name']} · {point.lat:.5f}, {point.lon:.5f}")
+
+    def update_playback(self):
+        session = self.session
+        if not session or not session["track"] or session["paused"] or session["started"] is None or session["ending"]:
+            return
+        now = monotonic()
+        track = session["track"]
+        elapsed = session["elapsed"] + now - session["started"]
+        meters = elapsed * session["speed"]
+        if session["phone"] and (self.in_flight or now - session["last_send"] < 0.95 and meters < track.meters):
+            return
+        point = track.sample(meters)
+        final_position = meters >= track.meters
+        self.progress.setValue(1000 if final_position else int(1000 * meters / track.meters))
+        if session["phone"]:
+            if not self.send("set", lat=point.lat, lon=point.lon):
+                return
+            session["sent"] = point
+            session["last_send"] = now
+        else:
+            self.display_test(point)
+        session["ending"] = final_position
+        if final_position and not session["phone"]:
+            self.finish_route_after_delay(session)
+
+    def finish_route_after_delay(self, session):
+        def finish():
+            if self.session is session:
+                self.stop_session()
+        QTimer.singleShot(650, finish)
+
+    def toggle_pause(self):
+        session = self.session
+        if not session or session["started"] is None or session["ending"]:
+            return
+        now = monotonic()
+        if session["paused"]:
+            session["started"] = now
+        else:
+            session["elapsed"] += now - session["started"]
+        session["paused"] = not session["paused"]
+        self.status("Route paused." if session["paused"] else "Route resumed.")
+        self.update_controls()
+
+    def restart_route(self):
+        route = self.selected_route()
+        if not route:
+            return
+        if self.session and self.session["phone"]:
+            self.restart_pending = route
+            self.stop_session()
+        else:
+            if self.session:
+                self.stop_session()
+            self.launch(*route)
+
+    def stop_session(self):
+        old = self.session
+        self.session = None
+        self.map.test = None
+        self.map.update()
+        if self.restore_needed or old is None and self.selected_serial():
+            self.restore_gps()
+        elif old:
+            self.status("Preview ended.")
+        self.update_controls()
+
+    def restore_gps(self):
+        if self.session and self.session["phone"]:
+            self.session = None
+            self.map.test = None
+            self.map.update()
+        if self.in_flight:
+            self.restore_queued = True
+            return
+        self.send("restore")
+
+    def record(self, description):
+        self.diagnostics.append(datetime.now().isoformat(timespec="seconds") + " " + description)
+        self.diagnostics = self.diagnostics[-200:]
+
+    def export_log(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export diagnostic log", "RoutePilot-diagnostics.txt", "Text (*.txt)")
+        if path:
+            try:
+                Path(path).write_text("\n".join([f"RoutePilot {VERSION}", *self.diagnostics]) + "\n", encoding="utf-8")
+                self.status("Diagnostic log exported.")
+            except OSError as error:
+                self.status(str(error))
+
+    def open_pairing(self):
+        exe = LOCAL / "idevice_pair.exe"
+        if exe.is_file():
+            try:
+                os.startfile(exe)
+            except OSError as error:
+                self.status(str(error))
+        else:
+            self.status("Run Windows-Setup.cmd in the Windows bundle to install the pairing utility.")
+
+    def finish_close(self):
+        if self.restore_needed:
+            QMessageBox.warning(self, "GPS restore pending", "Reconnect the iPhone and use Restore GPS. Restart the iPhone and verify a real fix if the connection cannot be restored.")
+        self.send("quit")
+
+    def closeEvent(self, event):
+        if self.allow_close:
+            event.accept()
+            return
+        event.ignore()
+        if self.closing:
+            return
+        self.closing = True
+        self.session = None
+        if self.restore_needed:
+            self.restore_gps()
+        elif not self.in_flight:
+            self.finish_close()
+
+
+def main():
+    if "--version" in sys.argv:
+        value = f"RoutePilot {VERSION}"
+        if len(sys.argv) == 3:
+            Path(sys.argv[2]).write_text(value + "\n", encoding="ascii")
+        else:
+            print(value)
+        return
+    if "--runtime-smoke" in sys.argv and len(sys.argv) == 3:
         worker = Worker()
         worker.requests.put({"op": "ping"})
         _, response = worker.responses.get(timeout=20)
         worker.requests.put({"op": "quit"})
         worker.responses.get(timeout=18)
         Path(sys.argv[2]).write_text(json.dumps(response), encoding="ascii")
-    else:
-        root = tk.Tk()
-        Companion(root)
-        root.mainloop()
+        return
+    application = QApplication(sys.argv)
+    application.setApplicationName("RoutePilot")
+    application.setStyle("Fusion")
+    smoke = "--smoke-test" in sys.argv and len(sys.argv) == 3
+    window = RoutePilot(network=not smoke)
+    window.show()
+    if smoke:
+        application.processEvents()
+        assert window.map.width() > 0 and window.inspector.count() == 4
+        Path(sys.argv[2]).write_text(window.windowTitle(), encoding="ascii")
+        window.allow_close = True
+        window.close()
+        return
+    sys.exit(application.exec())
+
+
+if __name__ == "__main__":
+    main()

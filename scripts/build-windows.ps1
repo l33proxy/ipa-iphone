@@ -17,7 +17,7 @@ try {
     & $Python @runtime -m unittest discover -s tests -v
     if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed.' }
     & $Python @runtime -m PyInstaller --noconfirm --clean --onefile --windowed --name RoutePilot-Windows `
-        --paths $repo --icon $icon --add-data "${worker}:desktop" `
+        --paths $repo --icon $icon --add-data "${worker}:desktop" --add-data "${icon}:assets" `
         --distpath $binaryStage --workpath $buildPath --specpath $buildPath desktop/app.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
     $app = Join-Path $binaryStage 'RoutePilot-Windows.exe'
@@ -32,7 +32,7 @@ try {
     $bundleFiles = @($app, 'scripts/Windows-Setup.cmd', 'scripts/Windows-Setup.ps1', 'desktop/requirements.lock',
         'docs/INSTALLATION.md', 'docs/TROUBLESHOOTING.md', 'docs/BUILDING.md', 'docs/DEVICE_TESTING.md',
         'LICENSE', 'THIRD_PARTY_NOTICES.md',
-        'docs/CPYTHON_LICENSE.txt', 'docs/TCL_LICENSE.txt', 'docs/TK_LICENSE.txt', 'docs/PYINSTALLER_LICENSE.txt')
+        'docs/CPYTHON_LICENSE.txt', 'docs/PYINSTALLER_LICENSE.txt')
     Copy-Item $bundleFiles -Destination $stage -Force
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $dist 'RoutePilot-Windows.zip') -Force
 } finally { Pop-Location }

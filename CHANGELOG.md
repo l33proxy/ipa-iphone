@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Rebuilt Windows around a native map workspace with live street and satellite layers, place search, local libraries, GPX, and isolated or USB playback.
+- Refined the iPhone map toolbar, address and coordinate search, layer controls and route overlay.
+
 ## Windows installer update
 
 - Added a double-click setup launcher with a process-scoped PowerShell policy.

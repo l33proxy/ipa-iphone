@@ -4,9 +4,9 @@
 
 | Check | Result |
 | --- | --- |
-| Python unit and process tests | 12 passed. Coverage includes GPX validation and round trip, coordinate bounds, dateline geometry, worker IPC, missing USB, failed tunnel establishment, cancellation, clear failure recovery, and rejecting an arm64 simulator Mach-O in the IPA verifier. |
+| Python unit and process tests | 16 passed. Coverage includes GPX validation and round trip, coordinate bounds, map projection and imagery selection, local library persistence, address result parsing, worker IPC, connection failure and cleanup, and rejecting an arm64 simulator Mach-O in the IPA verifier. |
 | Swift core tests | 7 passed on Swift 6.3.2 for Windows. Coverage includes GPX, coordinate validation, distance and sampling, playback clock, on-disk serialization, overnight overlap, fixed time zones and DST. |
-| Windows distributable | Built the x64 EXE, created its Tk window, installed the hash-locked USB runtime with the setup script in an isolated folder, and confirmed the EXE could start and query the installed worker. The pairing utility matched its release SHA-256. |
+| Windows distributable | Built the x64 EXE and checked the native Qt workspace. Loaded live OpenStreetMap street tiles, USGS close-up imagery and NASA global satellite tiles. Ran live address search, selected and saved a result, ran and stopped an isolated preview, and changed the theme. The USB runtime was installed and its pairing utility matched its release SHA-256. |
 | Native vendor archive | Downloaded via upstream release, confirmed SHA-256, inspected arm64 iPhoneOS and simulator entries and C signatures. |
 | SwiftUI sources and build workflow | Swift parser, build-script syntax, and GitHub Actions workflow validation passed. Apple-platform type checking, linking, simulator tests and physical-device packaging require the macOS workflow. |
 | USB probe in this session | Apple Mobile Device Service was unavailable. The USB worker returned a real connection failure with a diagnostic category. |

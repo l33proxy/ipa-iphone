@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     @Published var point: Place?
     @Published var error: String?
     @Published private(set) var testPoint: Point?
+    @Published private(set) var previewPath: [Point]?
     @Published private(set) var progress = 0.0
     @Published private(set) var playbackElapsed = 0.0
     @Published private(set) var playbackDuration: Double?
@@ -177,6 +178,7 @@ final class AppModel: ObservableObject {
         guard !restoreNeeded else { error = "Restore GPS before starting another test."; return }
         sessionTitle = title
         sessionIsDevice = deviceMode
+        previewPath = sample.points
         busy = true
         progress = 0
         playbackElapsed = 0
@@ -263,7 +265,7 @@ final class AppModel: ObservableObject {
         busy = true
         defer {
             busy = false; playing = false; paused = false
-            testPoint = nil; task = nil; ready = false
+            testPoint = nil; previewPath = nil; task = nil; ready = false
         }
         var outcome = result
         if restoreNeeded {

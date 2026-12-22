@@ -24,7 +24,7 @@ On a Mac with Xcode 26.6 selected and its iOS SDK installed, run `bash scripts/b
 
 ## Build the Windows companion
 
-Use x64 Python 3.12, Git, PowerShell, and a Windows desktop session for the packaged Tk window check. From the repository root:
+Use x64 Python 3.12, Git, PowerShell, and a Windows desktop session for the packaged Qt window check. From the repository root:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -32,6 +32,6 @@ py -3.12 -m venv .venv
 .\scripts\build-windows.ps1 -Python "$PWD\.venv\Scripts\python.exe"
 ```
 
-Artifacts are **dist/RoutePilot-Windows.exe** and **dist/RoutePilot-Windows.zip**. The EXE bundles the interpreter and Tk UI. Its USB worker uses a separate local environment installed by **Windows-Setup.cmd** and the Windows PowerShell script it launches. The ZIP includes both files and the exact runtime lock. The build lock includes Pillow for regenerating the app icon with `python scripts/make-icon.py`.
+Artifacts are **dist/RoutePilot-Windows.exe** and **dist/RoutePilot-Windows.zip**. The EXE bundles the interpreter and the PySide6 map UI. Its USB worker uses a separate local environment installed by **Windows-Setup.cmd** and the Windows PowerShell script it launches. The ZIP includes both files and the exact runtime lock. The build lock includes Pillow for regenerating the icon with `python scripts/make-icon.py`.
 
 Run `python -m unittest discover -s tests -v` with the runtime installed to test the Python code. Run `swift test --package-path core` with a functioning Swift toolchain to test the pure Swift core. GitHub job logs include the test output and IPA verifier result.

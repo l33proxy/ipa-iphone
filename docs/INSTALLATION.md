@@ -4,7 +4,7 @@
 
 1. Extract the **RoutePilot-Windows.zip** package to a folder. Keep the EXE, setup script, and lock file together for the first setup.
 2. Install the [Apple Devices app](https://apps.microsoft.com/detail/9np83lwlpz9k) or [iTunes for Windows](https://support.apple.com/106372). Open it once and verify it recognizes an unlocked, USB-connected iPhone. Confirm **Trust This Computer** on the phone and enter its passcode.
-3. Install [Python 3.12 for Windows](https://www.python.org/downloads/release/python-31210/) using the **Windows installer (64-bit)** with the **Python launcher** enabled. Python is needed for the separate USB runtime. The RoutePilot window itself is a portable EXE.
+3. For USB testing, install [Python 3.12 for Windows](https://www.python.org/downloads/release/python-31210/) using the **Windows installer (64-bit)** with the **Python launcher** enabled. An existing Python 3.12 managed by uv also works. The portable map workspace opens without Python or an iPhone.
 4. Double-click **Windows-Setup.cmd** in the extracted package. It opens Windows PowerShell with `RemoteSigned` for that process, installs pinned packages, and verifies the pairing utility. If you prefer to run setup from PowerShell, open it in the extracted folder and run:
 
    ```powershell
@@ -13,8 +13,8 @@
 
    If Windows reports that the verified RoutePilot script was downloaded and is unsigned, right-click **Windows-Setup.ps1**, choose **Properties → Unblock**, then run **Windows-Setup.cmd** again. A policy enforced by your organization still applies.
 
-5. Open **RoutePilot-Windows.exe** and choose **Detect USB → Pair / Trust**. Accept any Trust prompt on the phone. In Windows, select **Mount developer image** and then **Probe developer service**. The Apple image is selected by the pinned pymobiledevice3 library. Internet access may be needed to download the image and personalize it through Apple.
-6. Send a coordinate or import GPX in **Routes** and choose **Play over USB**. Keep the cable connected until you select **Restore GPS** and see the real location in Apple Maps.
+5. Open **RoutePilot-Windows.exe**, choose **Connection → Detect USB → Pair / Trust**, and confirm any Trust prompt on the phone. Select **Mount developer image** and **Probe developer service**. The pinned pymobiledevice3 library selects the image. Internet access may be needed to download it and personalize it through Apple.
+6. In **Map**, search for an address, enter coordinates, or click the map. Choose **Street** or **Satellite**. Select **iPhone · USB** and **Apply to iPhone**, or import a GPX track in **Routes** and choose **Play on iPhone**. Keep USB connected until you select **Restore GPS** and see a real fix in Apple Maps. Start with **Isolated preview** to try the workflow on the Windows map.
 
 ## Get and sign the IPA
 

@@ -1,10 +1,10 @@
 # RoutePilot
 
-RoutePilot is a local GPS development and testing tool for an iPhone you own. The Windows companion controls an Apple developer location session over trusted USB. The SwiftUI app includes isolated playback and can open a paired Apple developer session through a compatible on-device loopback VPN.
+RoutePilot is a GPS development and testing tool for an iPhone you own. The Windows map workspace provides address search, street and satellite maps, saved places, GPX route editing, isolated previews, and trusted USB device testing. The SwiftUI app can also run isolated previews and open a paired Apple developer session through a compatible on-device loopback VPN.
 
 | Component | Includes |
 | --- | --- |
-| Windows | USB discovery, model/version, Trust pairing, developer-image setup, developer channel check, fixed coordinates, distance-based GPX playback, GPS restore, and redacted diagnostics |
+| Windows | Interactive map, address and coordinate search, street and satellite layers, saved and recent places, GPX routes and playback, local backup and display settings, USB pairing, developer diagnostics and GPS restoration |
 | iPhone | MapKit map and search, coordinate entry and pin placement, saved places, GPX routes, directions, playback, recurring schedules, session history, diagnostics, and data import/export |
 | Build | macOS test and physical-device IPA workflow, Windows EXE and ZIP builder, pinned dependency checks, and an IPA verifier |
 
@@ -22,6 +22,8 @@ RoutePilot is a local GPS development and testing tool for an iPhone you own. Th
 Isolated mode feeds test positions to RoutePilot’s own UI. Device-wide developer mode feeds positions to Apple’s DVT location service. Other apps may receive the developer location and may identify or reject it. Use **Restore normal GPS** and verify a fresh device fix after every device-wide session.
 
 Routes use constant playback speed and sample by distance. GPX track segments import individually. GPX interchange preserves coordinates and names. Speed is configurable in RoutePilot. Routes, saved places, settings, schedules and history live in the app’s local library. An explicit export creates a portable JSON file. An exported JSON library can contain location history. Pairing material stays in separate, protected storage and is excluded from exports. MapKit network features use Apple services. Apple’s image personalization and personal signing may require internet access.
+
+On Windows, visible street tiles come from OpenStreetMap. Satellite mode uses USGS high-detail coverage in the contiguous United States and NASA Blue Marble regional imagery globally. Submitting an address uses Photon. Coordinate entry, local GPX files, and USB commands work independently of place search.
 
 Schedules use fixed named time zones for recurring wall times, handle overnight intervals, and create reminders. Opening a reminder lets you launch the session manually. The app requests short cleanup time when it moves to the background. Device restart provides a recovery path if iOS interrupted restoration.
 

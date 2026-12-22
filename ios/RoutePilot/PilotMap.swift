@@ -14,6 +14,7 @@ struct PilotMap: View {
     @State private var lat = ""
     @State private var lon = ""
     @State private var title = ""
+    @FocusState private var searchFocused: Bool
 
     private enum Sheet: String, Identifiable { case search, coordinates, library; var id: Self { self } }
 
@@ -24,7 +25,7 @@ struct PilotMap: View {
                     Annotation("Destination", coordinate: place.point.coordinate, anchor: .bottom) {
                         Image(systemName: "mappin.circle.fill")
                             .font(.system(size: 37)).symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, .indigo)
+                            .foregroundStyle(.white, .teal)
                             .accessibilityLabel("Destination pin")
                             .accessibilityHint("Drag to move, or choose Coordinates to enter a location.")
                             .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("routeMap"))
@@ -47,6 +48,9 @@ struct PilotMap: View {
                         Image(systemName: "scope").font(.title2).foregroundStyle(.white)
                             .padding(7).background(.orange, in: Circle())
                     }
+                }
+                if model.playing, let route = model.previewPath, route.count > 1 {
+                    MapPolyline(coordinates: route.map(\.coordinate)).stroke(.teal, lineWidth: 4)
                 }
             }
             .coordinateSpace(name: "routeMap")
@@ -85,37 +89,68 @@ struct PilotMap: View {
     }
 
     private var topControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(model.deviceMode ? "Developer test" : "Isolated test",
-                      systemImage: model.deviceMode ? "iphone" : "scope")
-                    .font(.subheadline.weight(.semibold))
+                Button { sheet = .search } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.teal)
+                        Text("Search an address or place").foregroundStyle(.primary)
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: 48)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens place and address search")
                 Spacer()
                 Menu {
                     ForEach(["Standard", "Satellite", "Hybrid"], id: \.self) { name in
-                        Button(name) { model.modify { $0.preferences.map = name } }
+                        Button {
+                            model.modify { $0.preferences.map = name }
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        } label: {
+                            if name == model.data.preferences.map { Label(name, systemImage: "checkmark") }
+                            else { Text(name) }
+                        }
                     }
-                } label: { Label("Map type", systemImage: "square.3.layers.3d").labelStyle(.iconOnly) }
-                Button { actual.request() } label: { Label("Find device fix", systemImage: "location").labelStyle(.iconOnly) }
+                } label: {
+                    Image(systemName: "square.3.layers.3d")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 48, height: 48)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+                        .accessibilityLabel("Map view, \(model.data.preferences.map)")
+                }
             }
             HStack {
-                Button { sheet = .search } label: { Label("Search", systemImage: "magnifyingglass") }
-                Spacer()
                 Button { sheet = .coordinates } label: { Label("Coordinates", systemImage: "number") }
-                Spacer()
                 Button { sheet = .library } label: { Label("Saved", systemImage: "bookmark") }
+                Spacer(minLength: 3)
+                Button { actual.request() } label: {
+                    Label("Center on real location", systemImage: "location.fill").labelStyle(.iconOnly)
+                }
             }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.regular)
             .font(.footnote.weight(.semibold))
-            if let issue = actual.issue { Text(issue).font(.caption) }
+            if let issue = actual.issue {
+                Text(issue).font(.caption)
+                    .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            }
         }
-        .padding(13)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 12)
-        .padding(.top, 6)
+        .padding(.top, 9)
     }
 
     private var bottomControls: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Label(model.deviceMode ? "Device-wide test" : "Isolated preview",
+                  systemImage: model.deviceMode ? "iphone" : "scope")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.teal)
             if let point = model.point {
                 HStack {
                     VStack(alignment: .leading) {
@@ -146,7 +181,8 @@ struct PilotMap: View {
                     .buttonStyle(.borderedProminent)
                 } else {
                     Button { model.startPoint() } label: {
-                        Label("Start test", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label(model.deviceMode ? "Apply to iPhone" : "Start preview", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.point == nil)
@@ -154,13 +190,14 @@ struct PilotMap: View {
             }
         }
         .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 23))
         .padding(.horizontal, 12).padding(.bottom, 8)
     }
 
     private var searchPage: some View {
         List {
-            TextField("Address or place", text: $query).submitLabel(.search).onSubmit(search)
+            TextField("Address, place, or coordinates", text: $query)
+                .focused($searchFocused).submitLabel(.search).onSubmit(search)
             Button("Search Maps", action: search).disabled(searching || query.trimmingCharacters(in: .whitespaces).isEmpty)
             if searching { ProgressView() }
             ForEach(results) { result in
@@ -173,6 +210,7 @@ struct PilotMap: View {
             }
         }
         .navigationTitle("Find a location")
+        .onAppear { searchFocused = true }
     }
 
     private var coordinatePage: some View {
@@ -210,6 +248,12 @@ struct PilotMap: View {
 
     private func search() {
         guard !searching, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let tokens = query.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if tokens.count == 2, let lat = Double(tokens[0]), let lon = Double(tokens[1]),
+           let location = try? Point(lat: lat, lon: lon) {
+            select(Place(name: "Entered coordinates", point: location))
+            return
+        }
         searching = true
         Task {
             defer { searching = false }

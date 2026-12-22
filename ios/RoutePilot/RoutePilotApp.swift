@@ -42,7 +42,7 @@ struct RoutePilotApp: App {
                 SettingsView(model: model)
                     .tabItem { Label("Settings", systemImage: "gearshape") }.tag(4)
             }
-            .tint(Color(red: 0.13, green: 0.48, blue: 0.77))
+            .tint(Color(red: 0.02, green: 0.52, blue: 0.47))
             .preferredColorScheme(model.data.preferences.appearance == "Dark" ? .dark :
                                   model.data.preferences.appearance == "Light" ? .light : nil)
             .alert("RoutePilot", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
