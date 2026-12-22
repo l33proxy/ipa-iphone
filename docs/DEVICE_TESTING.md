@@ -1,6 +1,6 @@
 # Verification and physical-device checklist
 
-## Completed in the Windows workspace
+## Automated verification
 
 | Check | Result |
 | --- | --- |
@@ -8,8 +8,9 @@
 | Swift core tests | 7 passed on Swift 6.3.2 for Windows. Coverage includes GPX, coordinate validation, distance and sampling, playback clock, on-disk serialization, overnight overlap, fixed time zones and DST. |
 | Windows distributable | Built the x64 EXE and checked the native Qt workspace. Loaded live OpenStreetMap street tiles, USGS close-up imagery and NASA global satellite tiles. Ran live address search, selected and saved a result, ran and stopped an isolated preview, and changed the theme. The USB runtime was installed and its pairing utility matched its release SHA-256. |
 | Native vendor archive | Downloaded via upstream release, confirmed SHA-256, inspected arm64 iPhoneOS and simulator entries and C signatures. |
-| SwiftUI sources and build workflow | Swift parser, build-script syntax, and GitHub Actions workflow validation passed. Apple-platform type checking, linking, simulator tests and physical-device packaging require the macOS workflow. |
-| USB probe in this session | Apple Mobile Device Service was unavailable. The USB worker returned a real connection failure with a diagnostic category. |
+| iOS application and device package | [GitHub Actions run 50987067581](https://github.com/l33proxy/ipa-iphone/actions/runs/50987067581) built the simulator and physical iPhone with Xcode 26.6. All 7 Swift core tests and both simulator tests passed. The simulator tests exercised malformed pairing data and rejected location commands on a disconnected link. The downloaded IPA passed its checksum, bundle and arm64 iPhoneOS checks in Windows. The minimum deployment version is iOS 17.4. |
+| Build diagnostics | The iOS build uses Swift 5 language mode. Xcode reports a Swift 6 migration warning for the Core Location delegate. The upstream simulator archive also reports its newer simulator deployment target. The release device archive linked and passed the required structure check. |
+| USB probe in this session | Apple’s USB service responded to the Windows worker. It returned zero connected iPhones during the latest check. |
 | Physical iPhone | Pending for all scenarios below. |
 
 ## Record each test setup

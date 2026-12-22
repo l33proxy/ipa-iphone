@@ -18,7 +18,7 @@
 
 ## Get and sign the IPA
 
-1. Obtain **RoutePilot.ipa** from the **RoutePilot-iOS** artifact of a successful macOS CI run. Follow [Building](BUILDING.md) to create that artifact. Extract the artifact ZIP to get the IPA and its SHA-256 file. The IPA needs signing for your phone.
+1. Use the supplied **RoutePilot.ipa** or download **RoutePilot-iOS** from the verified [RoutePilot 0.2.0 build](https://github.com/l33proxy/ipa-iphone/actions/runs/50987067581). Extract the artifact ZIP to get the IPA and its SHA-256 file. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
 2. If SideStore is already installed, continue to the next step. Otherwise install [LocalDevVPN](https://apps.apple.com/app/id6755608044) on your phone and [iloader](https://iloader.app/) on Windows. Connect and unlock the iPhone, confirm the Trust prompt, then follow SideStore’s [Windows prerequisites](https://docs.sidestore.io/docs/installation/prerequisites) and [install guide](https://docs.sidestore.io/docs/installation/install.html). In iloader, choose **Install SideStore (Stable)**. Use the same Apple Account when SideStore asks you to sign in. Follow the guide’s developer-app trust step for your iOS version.
 3. Ensure iOS **Settings → Privacy & Security → Developer Mode** is enabled. Enabling it can require a restart, confirmation, and passcode. Join Wi-Fi and connect the compatible local VPN required by your SideStore setup.
 4. Copy the IPA to Files. In SideStore, open **My Apps**, tap **+**, select **RoutePilot.ipa**, and let SideStore sign and install it. Open RoutePilot and try an isolated test first.
