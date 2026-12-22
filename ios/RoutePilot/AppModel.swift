@@ -245,8 +245,8 @@ final class AppModel: ObservableObject {
 
     func openScheduleReminder(planID: UUID, occurrenceStart: Date?) {
         guard let plan = data.plans.first(where: { $0.id == planID }) else { return }
-        if plan.startsInForeground,
-           let active = plan.activeOccurrence(at: Date()), active.start == occurrenceStart {
+        if plan.startsInForeground, let occurrenceStart,
+           let active = plan.activeOccurrence(at: Date()), abs(active.start.timeIntervalSince(occurrenceStart)) < 0.01 {
             if startedOccurrences[plan.id.uuidString] == active.start.timeIntervalSince1970 { return }
             if startPlan(plan, occurrence: active) { return }
         }
