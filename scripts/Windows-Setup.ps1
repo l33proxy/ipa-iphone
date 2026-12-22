@@ -4,6 +4,21 @@ param(
     [string]$Python = ''
 )
 $ErrorActionPreference = 'Stop'
+
+function Find-InstalledPython {
+    param([string]$Tool, [string[]]$ToolArguments)
+
+    $command = Get-Command $Tool -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $command) { return }
+
+    # Windows PowerShell 5.1 reports a failing discovery command's stderr as an error record.
+    $ErrorActionPreference = 'SilentlyContinue'
+    $result = & $command.Source @ToolArguments 2>$null
+    if ($LASTEXITCODE -eq 0 -and $result) {
+        $result | Select-Object -Last 1
+    }
+}
+
 $runtimeRoot = $InstallDirectory
 $runtimePath = Join-Path $runtimeRoot 'runtime'
 $runtimePython = Join-Path $runtimePath 'Scripts/python.exe'
@@ -14,11 +29,11 @@ if (-not (Test-Path -LiteralPath $lockFile)) {
 if (-not (Test-Path -LiteralPath $lockFile)) { throw 'Extract the complete RoutePilot Windows ZIP first.' }
 
 if (-not (Test-Path -LiteralPath $runtimePython)) {
-    if (-not $Python -and (Get-Command py.exe -ErrorAction SilentlyContinue)) {
-        $Python = & py.exe -3.12 -c 'import sys; print(sys.executable)' 2>$null
+    if (-not $Python) {
+        $Python = Find-InstalledPython -Tool 'py.exe' -ToolArguments @('-3.12', '-c', 'import sys; print(sys.executable)')
     }
-    if (-not $Python -and (Get-Command uv.exe -ErrorAction SilentlyContinue)) {
-        $Python = & uv.exe python find --no-project --no-python-downloads 3.12 2>$null
+    if (-not $Python) {
+        $Python = Find-InstalledPython -Tool 'uv.exe' -ToolArguments @('python', 'find', '--no-project', '--no-python-downloads', '3.12')
     }
     if (-not $Python -or -not (Test-Path -LiteralPath $Python)) {
         throw 'Install Python 3.12 (64-bit) from python.org with the Python launcher, then retry.'
@@ -35,7 +50,7 @@ $pairTool = Join-Path $runtimeRoot 'idevice_pair.exe'
 $expected = 'B5788AD4761A73408BC237354FC3B9D9DA114DB8B3C770570584E5351E5AC129'
 if (-not (Test-Path -LiteralPath $pairTool) -or (Get-FileHash -LiteralPath $pairTool).Hash -ne $expected) {
     $staged = Join-Path $runtimeRoot 'idevice_pair.download'
-    Invoke-WebRequest -Uri 'https://github.com/jkcoxson/idevice_pair/releases/download/v1.2.0/idevice_pair--windows-x86_64.exe' -OutFile $staged
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jkcoxson/idevice_pair/releases/download/v1.2.0/idevice_pair--windows-x86_64.exe' -OutFile $staged
     if ((Get-FileHash -LiteralPath $staged).Hash -ne $expected) {
         Remove-Item -LiteralPath $staged
         throw 'idevice_pair failed its SHA-256 check.'

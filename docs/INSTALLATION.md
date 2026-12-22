@@ -5,12 +5,13 @@
 1. Extract the **RoutePilot-Windows.zip** package to a folder. Keep the EXE, setup script, and lock file together for the first setup.
 2. Install the [Apple Devices app](https://apps.microsoft.com/detail/9np83lwlpz9k) or [iTunes for Windows](https://support.apple.com/106372). Open it once and verify it recognizes an unlocked, USB-connected iPhone. Confirm **Trust This Computer** on the phone and enter its passcode.
 3. Install [Python 3.12 for Windows](https://www.python.org/downloads/release/python-31210/) using the **Windows installer (64-bit)** with the **Python launcher** enabled. Python is needed for the separate USB runtime. The RoutePilot window itself is a portable EXE.
-4. In the extracted Windows package, right-click **Windows-Setup.ps1** and choose **Run with PowerShell**. On Windows 11 this may be under **Show more options**. The script installs pinned packages and verifies the pairing utility before saving it locally. If Windows blocks the script, open PowerShell in the extracted folder and run:
+4. Double-click **Windows-Setup.cmd** in the extracted package. It opens Windows PowerShell with `RemoteSigned` for that process, installs pinned packages, and verifies the pairing utility. If you prefer to run setup from PowerShell, open it in the extracted folder and run:
 
    ```powershell
-   Unblock-File -LiteralPath .\Windows-Setup.ps1
    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Windows-Setup.ps1
    ```
+
+   If Windows reports that the verified RoutePilot script was downloaded and is unsigned, right-click **Windows-Setup.ps1**, choose **Properties → Unblock**, then run **Windows-Setup.cmd** again. A policy enforced by your organization still applies.
 
 5. Open **RoutePilot-Windows.exe** and choose **Detect USB → Pair / Trust**. Accept any Trust prompt on the phone. In Windows, select **Mount developer image** and then **Probe developer service**. The Apple image is selected by the pinned pymobiledevice3 library. Internet access may be needed to download the image and personalize it through Apple.
 6. Send a coordinate or import GPX in **Routes** and choose **Play over USB**. Keep the cable connected until you select **Restore GPS** and see the real location in Apple Maps.

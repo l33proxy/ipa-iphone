@@ -18,7 +18,7 @@ if not getattr(sys, "frozen", False):
 from core.route import Point, Track, read_gpx, write_gpx
 
 LOCAL = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "RoutePilot"
-SETUP_HELP = "Run Windows-Setup.ps1 from the extracted Windows bundle. Then select Detect USB."
+SETUP_HELP = "Double-click Windows-Setup.cmd in the extracted Windows bundle. Then select Detect USB."
 RECOVERY = {
     "ConnectionRefusedError": "Start Apple Mobile Device Service and connect an unlocked iPhone.",
     "ConnectionFailedToUsbmuxdError": "Install or start Apple Devices or iTunes, then reconnect the unlocked iPhone.",
@@ -146,7 +146,7 @@ class Companion:
         ttk.Entry(bar, textvariable=self.speed, width=7).pack(side="right", padx=5)
         ttk.Button(routes, text="Use first point as test coordinates", command=self.use_first_point).pack(anchor="w")
         guide = ("1. Install Apple Devices or the desktop iTunes driver.\n"
-                 "2. Run Windows-Setup.ps1 once from the extracted package.\n"
+                 "2. Double-click Windows-Setup.cmd once from the extracted package.\n"
                  "3. Unlock the iPhone, plug it in, and confirm Trust.\n"
                  "4. In Device, select Pair / Trust, mount the developer image, and probe.\n"
                  "5. For phone-only sessions, use idevice_pair to export a RemotePairing record,\n"

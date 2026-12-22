@@ -1,5 +1,10 @@
 # Changelog
 
+## Windows installer update
+
+- Added a double-click setup launcher with a process-scoped PowerShell policy.
+- Fixed Windows PowerShell 5.1 fallback to an existing Python 3.12 managed by uv.
+
 ## 0.1.0
 
 - Added the Windows USB companion with developer session, restore and diagnostic controls.

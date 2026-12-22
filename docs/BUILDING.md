@@ -32,6 +32,6 @@ py -3.12 -m venv .venv
 .\scripts\build-windows.ps1 -Python "$PWD\.venv\Scripts\python.exe"
 ```
 
-Artifacts are **dist/RoutePilot-Windows.exe** and **dist/RoutePilot-Windows.zip**. The EXE bundles the interpreter and Tk UI. Its USB worker uses a separate local environment installed by **Windows-Setup.ps1**. The ZIP includes the setup script and exact runtime lock. The build lock includes Pillow for regenerating the app icon with `python scripts/make-icon.py`.
+Artifacts are **dist/RoutePilot-Windows.exe** and **dist/RoutePilot-Windows.zip**. The EXE bundles the interpreter and Tk UI. Its USB worker uses a separate local environment installed by **Windows-Setup.cmd** and the Windows PowerShell script it launches. The ZIP includes both files and the exact runtime lock. The build lock includes Pillow for regenerating the app icon with `python scripts/make-icon.py`.
 
 Run `python -m unittest discover -s tests -v` with the runtime installed to test the Python code. Run `swift test --package-path core` with a functioning Swift toolchain to test the pure Swift core. GitHub job logs include the test output and IPA verifier result.

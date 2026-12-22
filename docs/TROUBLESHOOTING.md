@@ -3,7 +3,8 @@
 | Symptom | Check |
 | --- | --- |
 | No USB device | Unlock the iPhone, try a known data cable and direct port, and verify that Apple Devices or iTunes can see it. Restart the Apple Mobile Device Service if it is stopped. |
-| Missing Windows runtime | Extract the whole Windows bundle. Run **Windows-Setup.ps1** and open RoutePilot again. |
+| Missing Windows runtime | Extract the whole Windows bundle. Double-click **Windows-Setup.cmd** and open RoutePilot again. |
+| Running scripts is disabled | Use **Windows-Setup.cmd**, which starts Windows PowerShell with a process-only execution policy. In PowerShell, you can also run `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Windows-Setup.ps1` from the extracted folder. |
 | Trust or pairing failure | Confirm the prompt and passcode on your iPhone. Replug if no prompt arrives. If you reset location/privacy, pair again in any affected apps. |
 | Wrong pairing file | RoutePilot for iPhone reads a RemotePairing record for this device. Export a fresh one in idevice_pair and remove transfer copies. |
 | Loopback timeout | Join Wi-Fi, allow Local Network in iOS Settings, confirm your VPN is routing the developer endpoint locally, and check the displayed port. Try the SideStore-documented LocalDevVPN with other VPN profiles disconnected. |
