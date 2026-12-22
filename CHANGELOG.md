@@ -1,9 +1,9 @@
 # Changelog
 
-## 0.3.0 for iPhone
+## 0.3.0
 
 - Fixed the RemotePairing Files picker and enabled Apple Devices file sharing for transfer copies.
-- Added live pin changes within a single developer or isolated session.
+- Added live pin changes within a single developer or isolated session on iPhone and Windows.
 - Added travel-time pacing, optional OpenStreetMap road speed limits and drive-then-walk routes.
 - Added opt-in schedule launches while RoutePilot is open and the screen is awake.
 

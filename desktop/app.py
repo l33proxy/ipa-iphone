@@ -25,7 +25,7 @@ from desktop.interface import button, divider, label, nav_icon, panel, theme
 from desktop.library import Library
 from desktop.map_view import MapView, PlaceSearch
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 class RoutePilot(QMainWindow):
@@ -50,6 +50,7 @@ class RoutePilot(QMainWindow):
         self.in_flight = None
         self.target = None
         self.session = None
+        self.pending_point = None
         self.restore_queued = False
         self.closing = False
         self.allow_close = False
@@ -459,6 +460,9 @@ class RoutePilot(QMainWindow):
         if focus:
             self.navigate(0)
             self.map.focus_on(place.point, max(14, self.map.zoom))
+        if self.session and self.session["track"] is None:
+            self.pending_point = place
+            self.move_active_point()
         self.update_controls()
         self.map.update()
 
@@ -726,6 +730,7 @@ class RoutePilot(QMainWindow):
         if self.closing and not self.in_flight and not self.restore_queued:
             self.finish_close()
             return
+        self.move_active_point()
         self.update_playback()
 
     def handle_reply(self, operation, response):
@@ -737,6 +742,7 @@ class RoutePilot(QMainWindow):
                 self.connection_badge.setText("USB unavailable")
             if operation in {"restore", "set"}:
                 self.session = None
+                self.pending_point = None
                 self.map.test = None
                 self.map.update()
                 self.mark_restore(True)
@@ -805,8 +811,11 @@ class RoutePilot(QMainWindow):
         self.mode.setEnabled(idle)
         self.phone_list.setEnabled(not self.session and not self.in_flight)
         self.save_button.setEnabled(self.target is not None)
-        self.start_button.setEnabled(enabled and self.target is not None)
-        self.start_button.setText("Apply to iPhone" if phone else "Start preview")
+        self.start_button.setEnabled((enabled or bool(self.session)) and self.target is not None)
+        if self.session:
+            self.start_button.setText("Switch to pin" if self.session["track"] else "Move test pin")
+        else:
+            self.start_button.setText("Apply to iPhone" if phone else "Start preview")
         self.mode_detail.setText("Uses the paired Apple developer service. Restore GPS when finished." if phone
                                  else "Shows test positions on this map.")
         self.play_button.setText("Play on iPhone" if phone else "Preview route")
@@ -819,10 +828,36 @@ class RoutePilot(QMainWindow):
         self.pause_button.setText("Resume" if route_active and self.session["paused"] else "Pause")
 
     def start_point(self):
-        if self.target and self.launch(self.target.name, None, self.target.point):
-            self.library.recent = [self.target] + [p for p in self.library.recent if p.point != self.target.point][:14]
-            self.persist()
-            self.refresh_places()
+        if not self.target:
+            return
+        if self.session:
+            self.pending_point = self.target
+            self.move_active_point()
+        elif self.launch(self.target.name, None, self.target.point):
+            self.remember_point(self.target)
+
+    def move_active_point(self):
+        session = self.session
+        destination = self.pending_point
+        if session is None or destination is None or self.in_flight or self.closing:
+            return
+        if session["phone"] and not self.send("set", lat=destination.point.lat, lon=destination.point.lon):
+            return
+        self.pending_point = None
+        if session["track"] is not None:
+            self.map.path = ()
+        session.update(name=destination.name, track=None, sent=destination.point, paused=False, ending=False)
+        if not session["phone"]:
+            self.display_test(destination.point)
+        self.remember_point(destination)
+        self.update_controls()
+
+    def remember_point(self, place):
+        if self.library.recent and self.library.recent[0].point == place.point:
+            return
+        self.library.recent = [place] + [item for item in self.library.recent if item.point != place.point][:14]
+        self.persist()
+        self.refresh_places()
 
     def start_route(self):
         selected = self.selected_route()
@@ -892,7 +927,7 @@ class RoutePilot(QMainWindow):
 
     def finish_route_after_delay(self, session):
         def finish():
-            if self.session is session:
+            if self.session is session and session["ending"] and self.pending_point is None:
                 self.stop_session()
         QTimer.singleShot(650, finish)
 
@@ -924,6 +959,7 @@ class RoutePilot(QMainWindow):
     def stop_session(self):
         old = self.session
         self.session = None
+        self.pending_point = None
         self.map.test = None
         self.map.update()
         if self.restore_needed or old is None and self.selected_serial():
@@ -935,6 +971,7 @@ class RoutePilot(QMainWindow):
     def restore_gps(self):
         if self.session and self.session["phone"]:
             self.session = None
+            self.pending_point = None
             self.map.test = None
             self.map.update()
         if self.in_flight:
@@ -979,6 +1016,7 @@ class RoutePilot(QMainWindow):
             return
         self.closing = True
         self.session = None
+        self.pending_point = None
         if self.restore_needed:
             self.restore_gps()
         elif not self.in_flight:
