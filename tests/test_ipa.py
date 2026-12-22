@@ -1,7 +1,11 @@
+from pathlib import Path
+import plistlib
 import struct
+import tempfile
 import unittest
+import zipfile
 
-from scripts.verify_ipa import validate_macho
+from scripts.verify_ipa import validate_macho, verify
 
 
 class VerifierTests(unittest.TestCase):
@@ -11,3 +15,19 @@ class VerifierTests(unittest.TestCase):
         validate_macho(header + command(2))
         with self.assertRaises(ValueError):
             validate_macho(header + command(7))
+
+    def test_ipa_requires_bundle_name_even_with_display_name(self):
+        info = {
+            "CFBundleDisplayName": "RoutePilot",
+            "CFBundleExecutable": "RoutePilot",
+            "CFBundleIdentifier": "org.routepilot.app",
+            "CFBundlePackageType": "APPL",
+            "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            ipa_path = Path(directory) / "RoutePilot.ipa"
+            with zipfile.ZipFile(ipa_path, "w") as ipa:
+                ipa.writestr("Payload/RoutePilot.app/Info.plist", plistlib.dumps(info))
+
+            with self.assertRaisesRegex(ValueError, "CFBundleName"):
+                verify(ipa_path)

@@ -46,6 +46,8 @@ def verify(path):
             raise ValueError("Incorrect iOS application metadata.")
         if info.get("CFBundleExecutable") != "RoutePilot":
             raise ValueError("Unexpected CFBundleExecutable.")
+        if info.get("CFBundleName") != "RoutePilot":
+            raise ValueError("Expected CFBundleName to be RoutePilot for IPA installers.")
         validate_macho(ipa.read(prefix + "RoutePilot"))
         for asset in ["Assets.car", "THIRD_PARTY_NOTICES.md", "IDEVICE_LICENSES.md", "LICENSE"]:
             if prefix + asset not in names:
