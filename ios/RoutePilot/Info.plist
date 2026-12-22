@@ -11,9 +11,11 @@
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>LSRequiresIPhoneOS</key><true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
   <key>NSLocationWhenInUseUsageDescription</key><string>Show your iPhone’s actual location on the map and verify GPS after a developer test.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Connect to your iPhone’s paired Apple developer service over your local VPN.</string>
   <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+  <key>UIFileSharingEnabled</key><true/>
   <key>UILaunchScreen</key><dict/>
   <key>UISupportedInterfaceOrientations</key>
   <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

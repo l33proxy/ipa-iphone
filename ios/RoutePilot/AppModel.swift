@@ -10,13 +10,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var data = Library()
     @Published var selectedTab = 0
     @Published var requestedPlan: UUID?
-    @Published var point: Place?
+    @Published private(set) var point: Place?
     @Published var error: String?
     @Published private(set) var testPoint: Point?
     @Published private(set) var previewPath: [Point]?
     @Published private(set) var progress = 0.0
     @Published private(set) var playbackElapsed = 0.0
     @Published private(set) var playbackDuration: Double?
+    @Published private(set) var routeSample: RoutePlayback.Sample?
     @Published private(set) var paused = false
     @Published private(set) var busy = false
     @Published private(set) var playing = false
@@ -37,11 +38,14 @@ final class AppModel: ObservableObject {
     private var ready = false
     private var task: Task<Void, Never>?
     private var stopping = false
+    private var finishing = false
+    private var pendingDestination: Place?
     private var backgroundCleanup: UIBackgroundTaskIdentifier = .invalid
     private var notificationUpdate: Task<Void, Never>?
     private var clock = PlaybackClock()
     private var sessionTitle: String?
     private var sessionIsDevice = false
+    private var startedOccurrences = UserDefaults.standard.dictionary(forKey: "routepilot.startedOccurrences") as? [String: Double] ?? [:]
     private var storageDamaged = false
     private let file: URL
 
@@ -151,9 +155,22 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func selectDestination(_ place: Place) {
+        point = place
+        if playing, !busy, playbackDuration == nil { pendingDestination = place }
+    }
+
     func startPoint() {
-        guard let point else { return }
-        launch(title: point.name, sample: PathSampler([point.point]), speed: 0, cutoff: nil)
+        guard !busy, let point else { return }
+        if playing {
+            pendingDestination = point
+        } else {
+            launch(title: point.name, first: point.point, destination: point)
+        }
+    }
+
+    private func remember(_ point: Place) {
+        guard data.recent.first?.point != point.point else { return }
         modify { library in
             library.recent.removeAll { $0.point == point.point }
             library.recent.insert(point, at: 0)
@@ -161,66 +178,133 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startRoute(_ route: Route, cutoff: Date? = nil) {
-        launch(title: route.name, sample: PathSampler(route.points), speed: route.speed / 3.6, cutoff: cutoff)
+    func startRoute(_ route: Route) {
+        let playback = RoutePlayback(route)
+        guard let first = playback.points.first else { return }
+        launch(title: route.name, first: first, playback: playback)
     }
 
     func startPlan(_ plan: Plan) {
-        guard let route = data.routes.first(where: { $0.id == plan.routeID }) else { return }
-        let now = Date()
-        let cutoff = plan.occurrences(from: now, through: now.addingTimeInterval(1))
-            .first(where: { $0.start <= now && $0.end > now })?.end
-        launch(title: plan.name, sample: PathSampler(route.points), speed: route.speed / 3.6, cutoff: cutoff)
+        guard !busy, !playing, !restoreNeeded,
+              let route = data.routes.first(where: { $0.id == plan.routeID }) else { return }
+        let playback = RoutePlayback(route)
+        guard let first = playback.points.first else { return }
+        let active = plan.activeOccurrence(at: Date())
+        let mode: Bool
+        switch plan.launchMode ?? .reminder {
+        case .reminder: mode = deviceMode
+        case .foregroundPreview: mode = false
+        case .foregroundDevice: mode = true
+        }
+        if let active {
+            startedOccurrences = startedOccurrences.filter { key, _ in data.plans.contains { $0.id.uuidString == key } }
+            startedOccurrences[plan.id.uuidString] = active.start.timeIntervalSince1970
+            UserDefaults.standard.set(startedOccurrences, forKey: "routepilot.startedOccurrences")
+        }
+        deviceMode = mode
+        selectedTab = 0
+        launch(title: plan.name, first: first, playback: playback, cutoff: active?.end)
     }
 
-    private func launch(title: String, sample: PathSampler, speed: Double, cutoff: Date?) {
-        guard !busy, !playing, let first = sample.points.first else { return }
+    func runForegroundSchedules() async {
+        let foregroundSince = Date()
+        while !Task.isCancelled {
+            if !busy, !playing, !restoreNeeded {
+                let now = Date()
+                let due = data.plans.compactMap { plan -> (Plan, DateInterval)? in
+                    guard let mode = plan.launchMode, mode != .reminder,
+                          let occurrence = plan.activeOccurrence(at: now), occurrence.start >= foregroundSince,
+                          startedOccurrences[plan.id.uuidString] != occurrence.start.timeIntervalSince1970 else { return nil }
+                    return (plan, occurrence)
+                }
+                if let next = due.min(by: { $0.1.start < $1.1.start }) {
+                    if next.0.launchMode == .foregroundDevice, !pairing {
+                        status = "Import a pairing file before starting a device-wide schedule."
+                    } else {
+                        startPlan(next.0)
+                    }
+                }
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+    }
+
+    private func launch(title: String, first: Point, playback: RoutePlayback? = nil,
+                        cutoff: Date? = nil, destination: Place? = nil) {
+        guard !busy, !playing else { return }
         guard !restoreNeeded else { error = "Restore GPS before starting another test."; return }
         sessionTitle = title
         sessionIsDevice = deviceMode
-        previewPath = sample.points
+        previewPath = playback?.points
         busy = true
         progress = 0
         playbackElapsed = 0
-        playbackDuration = speed > 0 ? sample.meters / speed : nil
+        playbackDuration = playback?.duration
+        routeSample = nil
+        pendingDestination = nil
         paused = false
         clock = PlaybackClock()
         task = Task {
+            var activePlayback = playback
             do {
                 if sessionIsDevice {
                     try await connect()
                     try Task.checkCancellation()
+                    if let cutoff, Date() >= cutoff { await finish(result: "Schedule end reached"); return }
                     setRestoreNeeded(true)
                     try await link.set(first)
                 }
                 try Task.checkCancellation()
                 testPoint = first
+                if let destination { remember(destination) }
                 playing = true
                 busy = false
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 let clockSource = ProcessInfo.processInfo
                 clock.resume(at: clockSource.systemUptime)
-                let duration = playbackDuration ?? .infinity
                 while !Task.isCancelled {
                     if let cutoff, Date() >= cutoff {
                         await finish(result: "Schedule end reached")
                         break
                     }
-                    let elapsed = clock.time(at: clockSource.systemUptime)
-                    playbackElapsed = min(elapsed, duration)
-                    if !paused, speed > 0 {
+                    if let destination = pendingDestination {
+                        pendingDestination = nil
+                        if sessionIsDevice { try await link.set(destination.point) }
+                        try Task.checkCancellation()
+                        if activePlayback != nil, let title = sessionTitle {
+                            modify { $0.history.insert(TestHistory(title: title, result: "Switched to map pin"), at: 0) }
+                        }
+                        sessionTitle = destination.name
+                        activePlayback = nil
+                        playbackDuration = nil
+                        playbackElapsed = 0
+                        progress = 0
+                        routeSample = nil
+                        previewPath = nil
+                        paused = false
+                        testPoint = destination.point
+                        remember(destination)
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    } else if !paused, let activePlayback {
+                        let elapsed = clock.time(at: clockSource.systemUptime)
+                        let duration = activePlayback.duration
+                        playbackElapsed = min(elapsed, duration)
                         progress = duration > 0 ? min(1, elapsed / duration) : 1
-                        if let current = sample.sample(meters: elapsed * speed) {
-                            if sessionIsDevice { try await link.set(current) }
-                            testPoint = current
+                        if let sample = activePlayback.sample(at: elapsed) {
+                            if sessionIsDevice, sample.point != testPoint { try await link.set(sample.point) }
+                            try Task.checkCancellation()
+                            testPoint = sample.point
+                            routeSample = sample
                         }
                         if elapsed >= duration {
                             try await Task.sleep(for: .seconds(1))
-                            await finish(result: "Completed")
-                            break
+                            if pendingDestination == nil {
+                                await finish(result: "Completed")
+                                break
+                            }
                         }
                     }
-                    let interval = sessionIsDevice || paused || speed == 0 ? 1.0 : 0.15
+                    let interval = sessionIsDevice && activePlayback != nil && !paused ? 0.8 : 0.15
                     try await Task.sleep(for: .seconds(interval))
                 }
             } catch is CancellationError {
@@ -234,7 +318,7 @@ final class AppModel: ObservableObject {
     }
 
     func togglePause() {
-        guard playing, !busy else { return }
+        guard playing, !busy, playbackDuration != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if paused { clock.resume(at: now) } else { clock.pause(at: now) }
         paused.toggle()
@@ -251,7 +335,7 @@ final class AppModel: ObservableObject {
     }
 
     func stop() async {
-        guard !stopping, playing || busy || restoreNeeded else { return }
+        guard !stopping, !finishing, playing || busy || restoreNeeded else { return }
         stopping = true
         defer { stopping = false }
         let operation = task
@@ -262,10 +346,12 @@ final class AppModel: ObservableObject {
     }
 
     private func finish(result: String) async {
+        finishing = true
         busy = true
         defer {
-            busy = false; playing = false; paused = false
-            testPoint = nil; previewPath = nil; task = nil; ready = false
+            busy = false; playing = false; paused = false; finishing = false
+            testPoint = nil; previewPath = nil; routeSample = nil; pendingDestination = nil
+            playbackDuration = nil; task = nil; ready = false
         }
         var outcome = result
         if restoreNeeded {
@@ -352,6 +438,8 @@ final class AppModel: ObservableObject {
         deviceMode = false
         lastConnection = nil
         UserDefaults.standard.removeObject(forKey: "routepilot.lastLink")
+        startedOccurrences = [:]
+        UserDefaults.standard.removeObject(forKey: "routepilot.startedOccurrences")
         save(Library())
         refreshReminders()
     }

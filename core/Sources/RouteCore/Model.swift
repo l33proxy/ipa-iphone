@@ -56,6 +56,8 @@ public struct Route: Identifiable, Hashable, Codable {
     public var stops: [Place]
     public var geometry: [Point]
     public var speed: Double
+    public var sections: [RouteSection]?
+    public var estimatedPace: Bool?
 
     public init(name: String, stops: [Place] = [], geometry: [Point] = [], speed: Double = 5) {
         self.name = name
@@ -65,12 +67,25 @@ public struct Route: Identifiable, Hashable, Codable {
     }
 
     public var points: [Point] { geometry.isEmpty ? stops.map(\.point) : geometry }
+
+    var hasValidSections: Bool {
+        guard let sections else { return true }
+        guard !geometry.isEmpty, sections.last?.endIndex == geometry.count - 1 else { return false }
+        var previous = 0
+        for section in sections {
+            guard section.endIndex > previous, section.seconds.isFinite, section.seconds > 0,
+                  section.speedLimitKPH.map({ (1...300).contains($0) }) ?? true else { return false }
+            previous = section.endIndex
+        }
+        return true
+    }
 }
 
 public struct PathSampler: Sendable {
     public let points: [Point]
     private let distances: [Double]
     public var meters: Double { distances.last ?? 0 }
+    func meters(at index: Int) -> Double { distances[index] }
 
     public init(_ points: [Point]) {
         self.points = points
@@ -92,6 +107,7 @@ public struct PathSampler: Sendable {
             if distances[middle] <= meters { low = middle + 1 } else { high = middle }
         }
         let start = distances[low - 1]
+        if meters == start { return points[low - 1] }
         return points[low - 1].toward(points[low], fraction: (meters - start) / (distances[low] - start))
     }
 }

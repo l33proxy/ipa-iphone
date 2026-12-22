@@ -27,4 +27,23 @@ final class DeveloperLinkTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("No open location channel"))
         }
     }
+
+    @MainActor
+    func testIsolatedPinCanMoveWithoutClosingSession() async throws {
+        let first = try Point(lat: 10, lon: 20)
+        let second = try Point(lat: 30, lon: 40)
+        let model = AppModel()
+        model.selectDestination(Place(name: "First", point: first))
+        model.startPoint()
+        for _ in 0..<20 where model.testPoint != first { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(model.testPoint, first)
+        model.selectDestination(Place(name: "Second", point: second))
+        for _ in 0..<20 where model.testPoint != second { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(model.testPoint, second)
+        XCTAssertTrue(model.playing)
+        XCTAssertFalse(model.restoreNeeded)
+        await model.stop()
+        XCTAssertNil(model.testPoint)
+        XCTAssertFalse(model.playing)
+    }
 }

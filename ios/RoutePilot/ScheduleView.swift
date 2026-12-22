@@ -11,7 +11,7 @@ struct ScheduleView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Reminders open RoutePilot so you can start the test. An active run stops at its scheduled end while RoutePilot is open.")
+                    Text("Schedules can start while RoutePilot is open and the screen is awake. When the app is closed or the phone is locked, tap the reminder and launch the route.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Toggle("Calendar overview", isOn: $showCalendar.animation())
                     if showCalendar {
@@ -129,6 +129,11 @@ private struct PlanEditor: View {
                         ForEach(model.data.routes) { Text($0.name).tag($0.id) }
                     }
                     Toggle("Enabled", isOn: $draft.enabled)
+                    Picker("Launch", selection: Binding(get: { draft.launchMode ?? .reminder }, set: { draft.launchMode = $0 })) {
+                        Text("Reminder").tag(PlanLaunchMode.reminder)
+                        Text("Preview while app is open").tag(PlanLaunchMode.foregroundPreview)
+                        Text("iPhone GPS while app is open").tag(PlanLaunchMode.foregroundDevice)
+                    }
                     Toggle("Repeat weekly", isOn: $recurring)
                         .onChange(of: recurring) { _, value in
                             if value && draft.weekdays.isEmpty { draft.weekdays = [2] }

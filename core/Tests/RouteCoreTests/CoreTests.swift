@@ -38,6 +38,36 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(clock.time(at: 202), 0)
     }
 
+    func testDrivingLimitAndWalkingArrivalAreAppliedAcrossTimedSections() throws {
+        let points = try [point(0, 0), point(0, 0.01), point(0, 0.011)]
+        var route = Route(name: "Drive and walk", geometry: points, speed: 70)
+        route.estimatedPace = true
+        route.sections = [RouteSection(endIndex: 1, seconds: 10, mode: .driving, speedLimitKPH: 40),
+                          RouteSection(endIndex: 2, seconds: 82, mode: .walking)]
+        let drivingSeconds = points[0].distance(to: points[1]) / (40 / 3.6)
+        let playback = RoutePlayback(route)
+        XCTAssertEqual(playback.duration, drivingSeconds + 82, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(playback.sample(at: 10)).speedKPH, 40, accuracy: 0.001)
+        XCTAssertEqual(playback.sample(at: drivingSeconds)?.mode, .walking)
+        XCTAssertEqual(playback.sample(at: drivingSeconds)?.point, points[1])
+        XCTAssertEqual(playback.sample(at: playback.duration)?.point, points[2])
+        XCTAssertEqual(playback.sample(at: playback.duration)?.speedKPH, 0)
+        route.estimatedPace = false
+        XCTAssertEqual(try XCTUnwrap(RoutePlayback(route).sample(at: 10)).speedKPH, 40, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(RoutePlayback(route).sample(at: drivingSeconds + 10)).speedKPH, 6, accuracy: 0.001)
+    }
+
+    func testActiveOccurrenceUsesExclusiveEndAndRespectsDisabledPlans() throws {
+        var plan = Plan(name: "One time", routeID: UUID())
+        plan.onceStart = try date("2026-12-22T08:00:00Z")
+        plan.onceEnd = try date("2026-12-22T09:00:00Z")
+        XCTAssertEqual(plan.activeOccurrence(at: plan.onceStart)?.end, plan.onceEnd)
+        XCTAssertNil(plan.activeOccurrence(at: plan.onceEnd))
+        XCTAssertNil(plan.activeOccurrence(at: plan.onceStart.addingTimeInterval(-0.5)))
+        plan.enabled = false
+        XCTAssertNil(plan.activeOccurrence(at: plan.onceStart))
+    }
+
     func testGPXSegmentsRoundTripAndValidation() throws {
         let contents = """
         <gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Test &amp; trail</name>

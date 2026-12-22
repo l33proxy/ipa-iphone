@@ -69,8 +69,9 @@ private struct RouteEditor: View {
     @State private var name = ""
     @State private var latitude = ""
     @State private var longitude = ""
-    @State private var walking = false
-    @State private var planning = false
+    @State private var directionsMode = DirectionsMode.driving
+    @State private var roadLimits = false
+    @State private var requestedDirections: Task<Void, Never>?
     @State private var exporting = false
     @State private var camera = MapCameraPosition.automatic
     @State private var mapIdentity = UUID()
@@ -94,11 +95,25 @@ private struct RouteEditor: View {
                     TextField("Route name", text: $draft.name)
                     LabeledContent("Distance", value: distance(PathSampler(draft.points).meters, model.data.preferences))
                     LabeledContent("Playback estimate", value: duration)
-                    HStack {
-                        Text("Speed (\(model.data.preferences.speed))")
-                        Spacer()
-                        TextField("Speed", value: speedBinding, format: .number)
-                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                    if let sections = draft.sections {
+                        Picker("Playback pace", selection: Binding(get: { draft.estimatedPace == true },
+                                                                  set: { draft.estimatedPace = $0 })) {
+                            Text("Route estimate").tag(true)
+                            Text("Fixed speed").tag(false)
+                        }
+                        let known = sections.filter { $0.speedLimitKPH != nil }.count
+                        if known > 0 {
+                            let driving = sections.filter { $0.mode == .driving }.count
+                            LabeledContent("Mapped speed limits", value: "\(known) of \(driving) driving sections")
+                        }
+                    }
+                    if draft.estimatedPace != true || draft.sections == nil {
+                        HStack {
+                            Text("Speed (\(model.data.preferences.speed))")
+                            Spacer()
+                            TextField("Speed", value: speedBinding, format: .number)
+                                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90)
+                        }
                     }
                     if !draft.geometry.isEmpty {
                         Text("Track geometry is preserved until you edit the waypoints or request new directions.")
@@ -137,12 +152,23 @@ private struct RouteEditor: View {
                         add(name.isEmpty ? "Waypoint \(draft.stops.count + 1)" : name, point)
                         name = ""; latitude = ""; longitude = ""
                     }
-                    Picker("Directions mode", selection: $walking) {
-                        Text("Driving").tag(false)
-                        Text("Walking").tag(true)
+                    Picker("Directions mode", selection: $directionsMode) {
+                        ForEach(DirectionsMode.allCases) { Text($0.title).tag($0) }
                     }
-                    Button(planning ? "Calculating…" : "Get MapKit directions", action: directions)
-                        .disabled(planning || draft.stops.count < 2)
+                    if directionsMode == .driveThenWalk {
+                        Text("Drive to the second-to-last waypoint, then walk to the final waypoint.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if directionsMode != .walking {
+                        Toggle("Use mapped road speed limits", isOn: $roadLimits)
+                        if roadLimits {
+                            Text("Driving waypoints go to the public Valhalla service when you calculate. Coverage varies by road.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Link("Road data © OpenStreetMap contributors", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                        }
+                    }
+                    Button(requestedDirections != nil ? "Calculating…" : "Calculate directions", action: directions)
+                        .disabled(requestedDirections != nil || draft.stops.count < directionsMode.minimumStops)
                 }
                 Section("Test playback") {
                     if model.playing || model.busy || model.restoreNeeded {
@@ -152,7 +178,15 @@ private struct RouteEditor: View {
                         if let total = model.playbackDuration {
                             LabeledContent("Elapsed", value: playbackTime(model.playbackElapsed) + " / " + playbackTime(total))
                         }
-                        Button(model.paused ? "Resume" : "Pause") { model.togglePause() }.disabled(!model.playing || model.busy)
+                        if let sample = model.routeSample {
+                            LabeledContent(sample.mode == .walking ? "Walking pace" : "Playback speed",
+                                           value: speedText(sample.speedKPH, model.data.preferences))
+                            if let limit = sample.speedLimitKPH {
+                                LabeledContent("Mapped speed limit", value: speedText(limit, model.data.preferences))
+                            }
+                        }
+                        Button(model.paused ? "Resume" : "Pause") { model.togglePause() }
+                            .disabled(!model.playing || model.busy || model.playbackDuration == nil)
                         Button("Restart this route") { Task { await model.restart(draft) } }.disabled(!valid || model.busy)
                         Button(model.restoreNeeded ? "Stop and restore GPS" : "Stop", role: .destructive) {
                             Task { await model.stop() }
@@ -170,10 +204,18 @@ private struct RouteEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItemGroup(placement: .primaryAction) {
                     EditButton()
-                    Button("Save", action: save).disabled(!valid || planning || draft.points.isEmpty)
+                    Button("Save", action: save).disabled(!valid || requestedDirections != nil || draft.points.isEmpty)
                 }
             }
         }
+        .onAppear {
+            if let sections = draft.sections {
+                if sections.first?.mode == .walking { directionsMode = .walking }
+                else if sections.last?.mode == .walking { directionsMode = .driveThenWalk }
+                roadLimits = sections.contains { $0.speedLimitKPH != nil }
+            }
+        }
+        .onDisappear { requestedDirections?.cancel() }
         .fileExporter(isPresented: $exporting, document: DataDocument(GPX.write(draft)),
                       contentType: .routeGPX, defaultFilename: draft.name) { result in
             if case .failure(let error) = result { model.error = error.localizedDescription }
@@ -190,7 +232,7 @@ private struct RouteEditor: View {
 
     private var duration: String {
         guard valid else { return "—" }
-        let seconds = PathSampler(draft.points).meters / (draft.speed / 3.6)
+        let seconds = RoutePlayback(draft).duration
         return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2))
     }
 
@@ -199,7 +241,10 @@ private struct RouteEditor: View {
     }
 
     private func changedStops() {
+        requestedDirections?.cancel()
         draft.geometry = []
+        draft.sections = nil
+        draft.estimatedPace = nil
         camera = .automatic
         mapIdentity = UUID()
     }
@@ -210,17 +255,25 @@ private struct RouteEditor: View {
     }
 
     private func directions() {
-        planning = true
         let stops = draft.stops
-        Task {
-            defer { planning = false }
+        let mode = directionsMode
+        let limitRoads = roadLimits
+        requestedDirections = Task {
+            defer { requestedDirections = nil }
             do {
-                let geometry = try await RoutePlanner.directions(stops, walking: walking)
-                if stops == draft.stops {
-                    draft.geometry = geometry
+                let route = try await RoutePlanner.directions(stops, mode: mode, roadLimits: limitRoads)
+                try Task.checkCancellation()
+                if stops == draft.stops, mode == directionsMode, limitRoads == roadLimits {
+                    draft.geometry = route.points
+                    draft.sections = route.sections
+                    draft.estimatedPace = true
                     camera = .automatic
                     mapIdentity = UUID()
+                    if limitRoads, mode != .walking, !route.sections.contains(where: { $0.speedLimitKPH != nil }) {
+                        model.error = "No posted speed limits were available on this route. Playback uses the routing estimate."
+                    }
                 }
+            } catch is CancellationError {
             } catch { model.error = "Directions could not be calculated. \(error.localizedDescription)" }
         }
     }
@@ -238,4 +291,9 @@ private struct RouteEditor: View {
 func distance(_ meters: Double, _ preferences: Preferences) -> String {
     if preferences.distance == "Miles" { return String(format: "%.2f mi", meters / 1609.344) }
     return String(format: "%.2f km", meters / 1000)
+}
+
+func speedText(_ kph: Double, _ preferences: Preferences) -> String {
+    let value = preferences.speed == "mph" ? kph / 1.609344 : preferences.speed == "m/s" ? kph / 3.6 : kph
+    return value.formatted(.number.precision(.fractionLength(0...1))) + " " + preferences.speed
 }

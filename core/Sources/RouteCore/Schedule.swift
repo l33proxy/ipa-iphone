@@ -1,5 +1,9 @@
 import Foundation
 
+public enum PlanLaunchMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case reminder, foregroundPreview, foregroundDevice
+}
+
 public struct Plan: Codable, Identifiable, Hashable {
     public var id = UUID()
     public var name: String
@@ -11,6 +15,7 @@ public struct Plan: Codable, Identifiable, Hashable {
     public var timeZone = TimeZone.current.identifier
     public var onceStart = Date()
     public var onceEnd = Date().addingTimeInterval(3600)
+    public var launchMode: PlanLaunchMode?
 
     public init(name: String, routeID: UUID) { self.name = name; self.routeID = routeID }
     public var recurring: Bool { !weekdays.isEmpty }
@@ -43,6 +48,10 @@ public struct Plan: Codable, Identifiable, Hashable {
             cursor = next
         }
         return result
+    }
+
+    public func activeOccurrence(at now: Date) -> DateInterval? {
+        occurrences(from: now, through: now.addingTimeInterval(1)).first { $0.start <= now && now < $0.end }
     }
 
     private func localTime(_ minutes: Int, day: Date, calendar: Calendar) -> Date? {
@@ -94,6 +103,7 @@ public struct Preferences: Codable {
     public var speed = "km/h"
     public var map = "Standard"
     public var notifications = false
+    public var keepScreenAwake: Bool?
     public init() {}
 }
 
@@ -117,7 +127,7 @@ public struct Library: Codable {
               Set(model.plans.map(\.id)).count == model.plans.count,
               Set(model.places.map(\.id)).count == model.places.count,
               model.routes.allSatisfy({ (0.5...300).contains($0.speed) && $0.points.count <= 50_000
-                  && Set($0.stops.map(\.id)).count == $0.stops.count }),
+                  && $0.hasValidSections && Set($0.stops.map(\.id)).count == $0.stops.count }),
               model.plans.allSatisfy({ plan in plan.valid && model.routes.contains { $0.id == plan.routeID } }),
               ["System", "Light", "Dark"].contains(model.preferences.appearance),
               ["Kilometers", "Miles"].contains(model.preferences.distance),

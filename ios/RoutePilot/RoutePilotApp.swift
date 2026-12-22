@@ -50,10 +50,19 @@ struct RoutePilotApp: App {
             } message: { Text(model.error ?? "") }
             .onReceive(NotificationCenter.default.publisher(for: NotificationDelegate.tapped)) { _ in openPlan() }
             .onChange(of: phase, initial: true) { _, value in
+                updateIdleTimer(value)
                 if value == .background { model.wentToBackground() }
                 if value == .active { openPlan(); model.refreshReminders() }
             }
+            .onChange(of: model.data.preferences.keepScreenAwake) { _, _ in updateIdleTimer(phase) }
+            .task(id: phase) {
+                if phase == .active { await model.runForegroundSchedules() }
+            }
         }
+    }
+
+    private func updateIdleTimer(_ phase: ScenePhase) {
+        UIApplication.shared.isIdleTimerDisabled = phase == .active && model.data.preferences.keepScreenAwake == true
     }
 
     private func openPlan() {

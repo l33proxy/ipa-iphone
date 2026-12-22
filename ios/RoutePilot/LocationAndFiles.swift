@@ -61,27 +61,6 @@ final class ActualLocation: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 }
 
-enum RoutePlanner {
-    static func directions(_ stops: [Place], walking: Bool) async throws -> [Point] {
-        var points: [Point] = []
-        for (start, end) in zip(stops, stops.dropFirst()) {
-            try Task.checkCancellation()
-            let request = MKDirections.Request()
-            request.source = MKMapItem(placemark: MKPlacemark(coordinate: start.point.coordinate))
-            request.destination = MKMapItem(placemark: MKPlacemark(coordinate: end.point.coordinate))
-            request.transportType = walking ? .walking : .automobile
-            let response = try await MKDirections(request: request).calculate()
-            guard let route = response.routes.first else { throw LinkError.failure("Maps returned no route for this leg.") }
-            let polyline = route.polyline
-            var coordinates = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid, count: polyline.pointCount)
-            polyline.getCoordinates(&coordinates, range: NSRange(location: 0, length: polyline.pointCount))
-            points.append(contentsOf: coordinates.compactMap { try? Point($0) })
-            guard points.count <= 50_000 else { throw LinkError.failure("This route exceeds 50,000 points.") }
-        }
-        return points
-    }
-}
-
 extension UTType {
     static var routeGPX: UTType { UTType(filenameExtension: "gpx", conformingTo: .xml) ?? .xml }
 }

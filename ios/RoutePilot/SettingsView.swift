@@ -5,9 +5,15 @@ import UniformTypeIdentifiers
 
 struct ConnectionView: View {
     @ObservedObject var model: AppModel
-    @State private var importing = false
-    @State private var importingImage = false
+    @State private var importKind: ImportKind?
     @State private var restarted = false
+
+    private enum ImportKind: String, Identifiable {
+        case pairing, image
+        var id: Self { self }
+        var types: [UTType] { self == .pairing ? [.item] : [.folder] }
+        var title: String { self == .pairing ? "Choose RemotePairing file" : "Choose developer image folder" }
+    }
 
     var body: some View {
         NavigationStack {
@@ -41,15 +47,16 @@ struct ConnectionView: View {
                     }
                 }
                 Section("Setup and recovery") {
-                    Button("Import RemotePairing file") { importing = true }
+                    Button("Import RemotePairing file") { importKind = .pairing }
                         .disabled(model.busy || model.playing || model.restoreNeeded)
+                        .accessibilityIdentifier("importRemotePairing")
                     if model.pairing {
                         Button("Remove pairing file", role: .destructive, action: model.removePairing)
                             .disabled(model.busy || model.playing || model.restoreNeeded)
                     }
-                    Button("Mount developer image from Files") { importingImage = true }
+                    Button("Mount developer image from Files") { importKind = .image }
                         .disabled(!model.pairing || model.busy || model.playing || model.restoreNeeded)
-                    Text("Create a RemotePairing record in idevice_pair. Enable the local VPN, join Wi-Fi, allow Local Network access, and run diagnostics. Mount a compatible developer image using RoutePilot for Windows or select an extracted Apple image folder here.")
+                    Text("Copy a RemotePairing record to RoutePilot with Apple Devices file sharing, then choose it in Files. On Wi-Fi, turn on your developer loopback VPN and allow Local Network access before running diagnostics.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if model.path == "Cellular" {
                         Text("Cellular-only support depends on whether iOS exposes the local developer service. Run diagnostics or join Wi-Fi if it times out.")
@@ -65,18 +72,45 @@ struct ConnectionView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .propertyList]) { result in
-            switch result {
-            case .success(let url): model.importPairing(url)
-            case .failure: model.error = "The pairing file could not be opened."
+        .sheet(item: $importKind) { kind in
+            DeveloperFilePicker(types: kind.types, title: kind.title) { url in
+                importKind = nil
+                guard let url else { return }
+                switch kind {
+                case .pairing: model.importPairing(url)
+                case .image: model.mountImage(url)
+                }
             }
         }
-        .fileImporter(isPresented: $importingImage, allowedContentTypes: [.folder]) { result in
-            switch result {
-            case .success(let url): model.mountImage(url)
-            case .failure: model.error = "The developer image folder could not be opened."
-            }
+    }
+}
+
+private struct DeveloperFilePicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let title: String
+    let completion: (URL?) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+        picker.title = title
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let completion: (URL?) -> Void
+
+        init(completion: @escaping (URL?) -> Void) { self.completion = completion }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            completion(urls.first)
         }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { completion(nil) }
     }
 }
 
@@ -105,6 +139,9 @@ struct SettingsView: View {
                             model.modify { $0.preferences.notifications = value }
                             if value { model.refreshReminders(requestPermission: true) }
                         }))
+                    Toggle("Keep screen awake in RoutePilot", isOn: Binding(
+                        get: { model.data.preferences.keepScreenAwake == true },
+                        set: { value in model.modify { $0.preferences.keepScreenAwake = value } }))
                 }
                 Section("Application data") {
                     Button("Export backup") {

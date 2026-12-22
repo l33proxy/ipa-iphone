@@ -32,7 +32,7 @@ struct PilotMap: View {
                                 .onEnded { drag in
                                     if let location = proxy.convert(drag.location, from: .named("routeMap")),
                                        let point = try? Point(location) {
-                                        model.point = Place(name: "Dropped pin", point: point)
+                                        model.selectDestination(Place(name: "Dropped pin", point: point))
                                     }
                                 })
                     }
@@ -57,7 +57,7 @@ struct PilotMap: View {
             .mapStyle(style)
             .onTapGesture { location in
                 if let coordinate = proxy.convert(location, from: .local), let point = try? Point(coordinate) {
-                    model.point = Place(name: "Dropped pin", point: point)
+                    model.selectDestination(Place(name: "Dropped pin", point: point))
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) { topControls }
@@ -76,6 +76,9 @@ struct PilotMap: View {
             }
         }
         .onChange(of: actual.point) { _, point in
+            if let point { center(point) }
+        }
+        .onChange(of: model.previewPath?.first) { _, point in
             if let point { center(point) }
         }
     }
@@ -173,8 +176,27 @@ struct PilotMap: View {
             if model.deviceMode || model.restoreNeeded {
                 Text(model.status).font(.caption).foregroundStyle(model.restoreNeeded ? .orange : .secondary)
             }
+            if model.playing, let duration = model.playbackDuration {
+                ProgressView(value: model.progress) {
+                    if let sample = model.routeSample, let mode = sample.mode {
+                        Text("\(mode == .walking ? "Walking" : "Driving") · \(speedText(sample.speedKPH, model.data.preferences))")
+                    } else {
+                        Text("Route playback")
+                    }
+                } currentValueLabel: {
+                    Text(Duration.seconds(max(0, duration - model.playbackElapsed)).formatted(.time(pattern: .minuteSecond)))
+                }
+            }
+            if model.playing, model.playbackDuration == nil {
+                Text("Tap the map or choose a search result to move the test pin.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 if model.playing || model.busy || model.restoreNeeded {
+                    if model.playing, model.playbackDuration != nil, model.point != nil {
+                        Button("Switch to pin", action: model.startPoint).disabled(model.busy)
+                            .buttonStyle(.bordered)
+                    }
                     Button { Task { await model.stop() } } label: {
                         Label(model.restoreNeeded ? "Restore GPS" : "Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
                     }
@@ -270,7 +292,7 @@ struct PilotMap: View {
     }
 
     private func select(_ place: Place) {
-        model.point = place
+        model.selectDestination(place)
         center(place.point)
         sheet = nil
         UISelectionFeedbackGenerator().selectionChanged()
