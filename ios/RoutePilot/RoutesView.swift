@@ -4,8 +4,18 @@ import SwiftUI
 
 struct RoutesView: View {
     @ObservedObject var model: AppModel
-    @State private var edited: Route?
+    @State private var sheet: RouteSheet?
     @State private var importing = false
+
+    private enum RouteSheet: Identifiable {
+        case editor(Route), trip(TripSheet)
+        var id: String {
+            switch self {
+            case .editor(let route): return route.id.uuidString
+            case .trip(let trip): return trip.rawValue
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -15,7 +25,7 @@ struct RoutesView: View {
                                            description: Text("Create a route or import a GPX file."))
                 }
                 ForEach(model.data.routes) { route in
-                    Button { edited = route } label: {
+                    Button { sheet = .editor(route) } label: {
                         HStack {
                             Label(route.name, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                             Spacer()
@@ -44,13 +54,31 @@ struct RoutesView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("New route", systemImage: "plus") { edited = Route(name: "New route") }
+                        Button("New route", systemImage: "plus") { sheet = .editor(Route(name: "New route")) }
+                        Button("Drive Now", systemImage: "car.side") { sheet = .trip(.drive) }
+                        Button("Find a Flight", systemImage: "airplane") { sheet = .trip(.flight) }
                         Button("Import GPX", systemImage: "square.and.arrow.down") { importing = true }
                     } label: { Label("Add route", systemImage: "plus.circle") }
                 }
             }
         }
-        .sheet(item: $edited) { route in RouteEditor(model: model, draft: route) }
+        .sheet(item: $sheet) { opened in
+            switch opened {
+            case .editor(let route): RouteEditor(model: model, draft: route)
+            case .trip(let trip):
+                NavigationStack {
+                    Group {
+                        switch trip {
+                        case .drive:
+                            DrivePlannerView(model: model, origin: model.testPoint.map { Place(name: "Active GPS position", point: $0) },
+                                             destination: model.point)
+                        case .flight: FlightSearchView(model: model)
+                        }
+                    }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { sheet = nil } } }
+                }
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.routeGPX, .xml, .data]) { result in
             do {
                 let url = try result.get()
@@ -106,6 +134,14 @@ private struct RouteEditor: View {
                             let driving = sections.filter { $0.mode == .driving }.count
                             LabeledContent("Mapped speed limits", value: "\(known) of \(driving) driving sections")
                         }
+                        if draft.smoothDriving == true {
+                            LabeledContent("Mapped stops", value: "\(sections.filter { $0.trafficControl != nil }.count)")
+                        }
+                    }
+                    if let flight = draft.flightPlan {
+                        LabeledContent("Recorded", value: flight.recordedAt.formatted(date: .abbreviated, time: .shortened))
+                        if flight.hasGaps { Text("Playback interpolates gaps in the recorded flight track.").font(.caption) }
+                        Link("Flight tracks from ADS-B Aero", destination: URL(string: "https://adsb.aero/")!)
                     }
                     if draft.estimatedPace != true || draft.sections == nil {
                         HStack {
@@ -120,7 +156,8 @@ private struct RouteEditor: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Section("Waypoints") {
+                if draft.flightPlan == nil {
+                  Section("Waypoints") {
                     ForEach(draft.stops) { place in
                         VStack(alignment: .leading) {
                             Text(place.name)
@@ -169,6 +206,7 @@ private struct RouteEditor: View {
                     }
                     Button(requestedDirections != nil ? "Calculating…" : "Calculate directions", action: directions)
                         .disabled(requestedDirections != nil || draft.stops.count < directionsMode.minimumStops)
+                  }
                 }
                 Section("Test playback") {
                     if model.playing || model.busy || model.restoreNeeded {
@@ -179,8 +217,11 @@ private struct RouteEditor: View {
                             LabeledContent("Elapsed", value: playbackTime(model.playbackElapsed) + " / " + playbackTime(total))
                         }
                         if let sample = model.routeSample {
-                            LabeledContent(sample.mode == .walking ? "Walking pace" : "Playback speed",
+                            LabeledContent(sample.mode?.activityName ?? "Playback speed",
                                            value: speedText(sample.speedKPH, model.data.preferences))
+                            if let stop = sample.waitingAt {
+                                Label(stop == .stopSign ? "Stopped at stop sign" : "Waiting at traffic light", systemImage: "stop.circle")
+                            }
                             if let limit = sample.speedLimitKPH {
                                 LabeledContent("Mapped speed limit", value: speedText(limit, model.data.preferences))
                             }
@@ -228,7 +269,7 @@ private struct RouteEditor: View {
         return Binding(get: { draft.speed * factor }, set: { draft.speed = $0 / factor })
     }
 
-    private var valid: Bool { !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && (0.5...300).contains(draft.speed) }
+    private var valid: Bool { !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && draft.speedRange.contains(draft.speed) }
 
     private var duration: String {
         guard valid else { return "—" }
@@ -245,6 +286,7 @@ private struct RouteEditor: View {
         draft.geometry = []
         draft.sections = nil
         draft.estimatedPace = nil
+        draft.smoothDriving = nil
         camera = .automatic
         mapIdentity = UUID()
     }
@@ -267,6 +309,7 @@ private struct RouteEditor: View {
                     draft.geometry = route.points
                     draft.sections = route.sections
                     draft.estimatedPace = true
+                    draft.smoothDriving = mode != .walking
                     camera = .automatic
                     mapIdentity = UUID()
                     if limitRoads, mode != .walking, !route.sections.contains(where: { $0.speedLimitKPH != nil }) {

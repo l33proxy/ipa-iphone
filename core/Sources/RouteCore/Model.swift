@@ -58,6 +58,8 @@ public struct Route: Identifiable, Hashable, Codable {
     public var speed: Double
     public var sections: [RouteSection]?
     public var estimatedPace: Bool?
+    public var smoothDriving: Bool?
+    public var flightPlan: FlightPlanSource?
 
     public init(name: String, stops: [Place] = [], geometry: [Point] = [], speed: Double = 5) {
         self.name = name
@@ -67,6 +69,7 @@ public struct Route: Identifiable, Hashable, Codable {
     }
 
     public var points: [Point] { geometry.isEmpty ? stops.map(\.point) : geometry }
+    public var speedRange: ClosedRange<Double> { flightPlan == nil ? 0.5...300 : 0.5...1200 }
 
     var hasValidSections: Bool {
         guard let sections else { return true }
@@ -74,10 +77,29 @@ public struct Route: Identifiable, Hashable, Codable {
         var previous = 0
         for section in sections {
             guard section.endIndex > previous, section.seconds.isFinite, section.seconds > 0,
-                  section.speedLimitKPH.map({ (1...300).contains($0) }) ?? true else { return false }
+                  section.speedLimitKPH.map({ (1...300).contains($0) }) ?? true,
+                  section.trafficControl == nil || section.mode == .driving else { return false }
             previous = section.endIndex
         }
         return true
+    }
+}
+
+public struct FlightPlanSource: Codable, Hashable, Sendable {
+    public let recordID: String
+    public let callsign: String
+    public let departure: String?
+    public let arrival: String?
+    public let recordedAt: Date
+    public let hasGaps: Bool
+
+    public init(recordID: String, callsign: String, departure: String?, arrival: String?, recordedAt: Date, hasGaps: Bool) {
+        self.recordID = recordID
+        self.callsign = callsign
+        self.departure = departure
+        self.arrival = arrival
+        self.recordedAt = recordedAt
+        self.hasGaps = hasGaps
     }
 }
 

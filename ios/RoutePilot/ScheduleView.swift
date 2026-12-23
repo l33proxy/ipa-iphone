@@ -77,12 +77,7 @@ struct ScheduleView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("New schedule", systemImage: "plus.circle") {
                         if let route = model.data.routes.first {
-                            var plan = Plan(name: route.name, routeID: route.id)
-                            let next = (floor(Date().timeIntervalSince1970 / 300) + 1) * 300
-                            plan.onceStart = Date(timeIntervalSince1970: next)
-                            plan.onceEnd = plan.onceStart.addingTimeInterval(3600)
-                            plan.launchMode = .foregroundDevice
-                            draft = plan
+                            draft = newPlan(for: route)
                         }
                     }
                     .disabled(model.data.routes.isEmpty)
@@ -94,8 +89,22 @@ struct ScheduleView: View {
                     model.requestedPlan = nil
                 }
             }
+            .onChange(of: model.requestedScheduleRoute, initial: true) { _, id in
+                guard let id, let route = model.data.routes.first(where: { $0.id == id }) else { return }
+                draft = newPlan(for: route)
+                model.requestedScheduleRoute = nil
+            }
         }
         .sheet(item: $draft) { plan in PlanEditor(model: model, draft: plan) }
+    }
+
+    private func newPlan(for route: Route) -> Plan {
+        var plan = Plan(name: route.name, routeID: route.id)
+        let next = (floor(Date().timeIntervalSince1970 / 300) + 1) * 300
+        plan.onceStart = Date(timeIntervalSince1970: next)
+        plan.onceEnd = plan.onceStart.addingTimeInterval(max(3600, RoutePlayback(route).duration))
+        plan.launchMode = .foregroundDevice
+        return plan
     }
 
     private func launchLabel(_ plan: Plan) -> String {

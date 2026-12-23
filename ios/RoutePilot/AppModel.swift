@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var data = Library()
     @Published var selectedTab = 0
     @Published var requestedPlan: UUID?
+    @Published var requestedScheduleRoute: UUID?
     @Published private(set) var point: Place?
     @Published var error: String?
     @Published private(set) var testPoint: Point?
@@ -44,7 +45,18 @@ final class AppModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var stopping = false
     private var finishing = false
-    private var pendingDestination: Place?
+    private enum SessionChange {
+        case point(Place)
+        case route(String, RoutePlayback)
+
+        var firstPosition: (name: String, point: Point, route: RoutePlayback?, place: Place?)? {
+            switch self {
+            case .point(let place): return (place.name, place.point, nil, place)
+            case .route(let name, let route): return route.points.first.map { (name, $0, route, nil) }
+            }
+        }
+    }
+    private var pendingChange: SessionChange?
     private var reapplyPosition = false
     private var lastDeviceWrite: Date?
     private var inBackground = false
@@ -207,13 +219,13 @@ final class AppModel: ObservableObject {
 
     func selectDestination(_ place: Place) {
         point = place
-        if playing, !busy, playbackDuration == nil { pendingDestination = place }
     }
 
     func startPoint() {
         guard !busy, let point else { return }
         if playing {
-            pendingDestination = point
+            guard playbackDuration != nil || point.point != testPoint else { return }
+            pendingChange = .point(point)
         } else {
             launch(title: point.name, first: point.point, destination: point)
         }
@@ -228,10 +240,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func startRoute(_ route: Route) {
+    @discardableResult
+    func startRoute(_ route: Route) -> Bool {
+        guard !busy else { return false }
         let playback = RoutePlayback(route)
-        guard let first = playback.points.first else { return }
-        launch(title: route.name, first: first, playback: playback)
+        guard let first = playback.points.first else { return false }
+        if playing {
+            pendingChange = .route(route.name, playback)
+        } else {
+            guard !restoreNeeded else { error = "Restore GPS before starting another session."; return false }
+            guard !deviceMode || pairing else { error = "Import this iPhone’s RemotePairing file in Connection."; return false }
+            launch(title: route.name, first: first, playback: playback)
+        }
+        selectedTab = 0
+        return true
+    }
+
+    func scheduleRoute(_ route: Route) {
+        modify { library in
+            if !library.routes.contains(where: { $0.id == route.id }) { library.routes.append(route) }
+        }
+        guard data.routes.contains(where: { $0.id == route.id }) else { return }
+        requestedScheduleRoute = route.id
+        selectedTab = 2
     }
 
     @discardableResult
@@ -319,7 +350,7 @@ final class AppModel: ObservableObject {
         playbackElapsed = 0
         playbackDuration = playback?.duration
         routeSample = nil
-        pendingDestination = nil
+        pendingChange = nil
         reapplyPosition = false
         pausedForBackground = false
         paused = false
@@ -351,24 +382,28 @@ final class AppModel: ObservableObject {
                         await finish(result: "Schedule end reached")
                         break
                     }
-                    if let destination = pendingDestination {
-                        pendingDestination = nil
-                        if sessionIsDevice { try await applyDevicePosition(destination.point) }
+                    if let change = pendingChange?.firstPosition {
+                        pendingChange = nil
+                        if sessionIsDevice { try await applyDevicePosition(change.point) }
                         try Task.checkCancellation()
                         if activePlayback != nil, let title = sessionTitle {
-                            modify { $0.history.insert(TestHistory(title: title, result: "Switched to map pin"), at: 0) }
+                            let result = change.route == nil ? "Switched to map pin" : "Switched to another route"
+                            modify { $0.history.insert(TestHistory(title: title, result: result), at: 0) }
                         }
-                        sessionTitle = destination.name
-                        activePlayback = nil
-                        playbackDuration = nil
+                        sessionTitle = change.name
+                        activePlayback = change.route
+                        playbackDuration = change.route?.duration
                         playbackElapsed = 0
                         progress = 0
                         routeSample = nil
-                        previewPath = nil
+                        previewPath = change.route?.points
                         paused = false
                         pausedForBackground = false
-                        testPoint = destination.point
-                        remember(destination)
+                        clock = PlaybackClock()
+                        clock.resume(at: clockSource.systemUptime)
+                        if inBackground { pauseRouteForBackground() }
+                        testPoint = change.point
+                        if let place = change.place { remember(place) }
                         UISelectionFeedbackGenerator().selectionChanged()
                     } else if reapplyPosition, sessionIsDevice, let testPoint {
                         try await applyDevicePosition(testPoint)
@@ -390,7 +425,7 @@ final class AppModel: ObservableObject {
                         }
                         if elapsed >= duration {
                             try await Task.sleep(for: .seconds(1))
-                            if pendingDestination == nil {
+                            if pendingChange == nil {
                                 await finish(result: "Completed")
                                 break
                             }
@@ -464,7 +499,7 @@ final class AppModel: ObservableObject {
         busy = true
         defer {
             busy = false; playing = false; paused = false; finishing = false
-            testPoint = nil; previewPath = nil; routeSample = nil; pendingDestination = nil
+            testPoint = nil; previewPath = nil; routeSample = nil; pendingChange = nil
             playbackDuration = nil; task = nil; ready = false
             sessionStartedAt = nil; lastDeviceWrite = nil; reapplyPosition = false; pausedForBackground = false
             locationMonitor.stop()

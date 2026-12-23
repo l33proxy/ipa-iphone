@@ -68,6 +68,46 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(plan.activeOccurrence(at: plan.onceStart))
     }
 
+    func testSmoothDriveStopsAndObeysEachPostedLimit() throws {
+        let points = try [point(0, 0), point(0, 0.004), point(0, 0.009)]
+        var route = Route(name: "City drive", geometry: points, speed: 90)
+        route.smoothDriving = true
+        route.sections = [RouteSection(endIndex: 1, seconds: 20, mode: .driving, speedLimitKPH: 30, trafficControl: .stopSign),
+                          RouteSection(endIndex: 2, seconds: 60, mode: .driving, speedLimitKPH: 50)]
+        let playback = RoutePlayback(route)
+        XCTAssertEqual(playback.sample(at: 0)?.speedKPH, 0)
+        XCTAssertLessThan(try XCTUnwrap(playback.sample(at: 1)).speedKPH, 30)
+        let samples = stride(from: 0.0, to: playback.duration, by: 0.1).compactMap { playback.sample(at: $0) }
+        XCTAssertTrue(samples.allSatisfy { $0.speedKPH <= ($0.speedLimitKPH ?? 0) + 0.001 })
+        let stops = samples.filter { $0.waitingAt == .stopSign }
+        XCTAssertGreaterThanOrEqual(stops.count, 29)
+        XCTAssertTrue(stops.allSatisfy { $0.point.distance(to: points[1]) < 0.01 && $0.speedKPH == 0 })
+        XCTAssertEqual(playback.sample(at: playback.duration)?.point, points[2])
+        XCTAssertEqual(playback.sample(at: playback.duration)?.speedKPH, 0)
+    }
+
+    func testRecordedFlightTimingAndScheduleSurviveBackup() throws {
+        let start = try point(40, -74)
+        let end = try point(41, -73)
+        let recorded = try date("2026-12-21T10:00:00Z")
+        var route = Route(name: "Recorded flight", geometry: [start, start, end], speed: 830)
+        route.estimatedPace = true
+        route.flightPlan = FlightPlanSource(recordID: "a12345", callsign: "AAL100", departure: "KJFK", arrival: "EGLL",
+                                           recordedAt: recorded, hasGaps: false)
+        route.sections = [RouteSection(endIndex: 1, seconds: 60, mode: .flight), RouteSection(endIndex: 2, seconds: 600, mode: .flight)]
+        var library = Library()
+        library.routes = [route]
+        library.plans = [Plan(name: "Replay", routeID: route.id)]
+        let restored = try Library.decode(library.encode())
+        XCTAssertEqual(restored.plans.first?.routeID, route.id)
+        let replay = RoutePlayback(try XCTUnwrap(restored.routes.first))
+        XCTAssertEqual(replay.duration, 660)
+        XCTAssertEqual(replay.sample(at: 30)?.point, start)
+        XCTAssertEqual(replay.sample(at: 30)?.speedKPH, 0)
+        XCTAssertEqual(replay.sample(at: 300)?.mode, .flight)
+        XCTAssertEqual(replay.sample(at: 660)?.point, end)
+    }
+
     func testGPXSegmentsRoundTripAndValidation() throws {
         let contents = """
         <gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Test &amp; trail</name>

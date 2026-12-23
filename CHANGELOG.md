@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 for iPhone
+
+- Adds an explicit Update Location action and Apple Maps autocomplete.
+- Adds immediate driving routes with speed limits, gradual acceleration and braking, and simulated waits at mapped road controls.
+- Adds recorded airline flight lookup and GPS track replay using the public ADS-B Aero archive. Driving and flight routes can be saved to the same scheduler.
+
 ## 0.5.0 for iPhone
 
 - Keeps an active iPhone GPS pin when switching apps, with optional background location monitoring and automatic recovery from a detected reset.

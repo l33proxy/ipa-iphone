@@ -36,7 +36,7 @@ enum RoutePlanner {
             guard points.count <= 50_000 else { throw LinkError.failure("This route exceeds 50,000 points.") }
             sections.append(contentsOf: leg.sections.map {
                 RouteSection(endIndex: $0.endIndex + offset, seconds: $0.seconds, mode: $0.mode,
-                             speedLimitKPH: $0.speedLimitKPH)
+                             speedLimitKPH: $0.speedLimitKPH, trafficControl: $0.trafficControl)
             })
         }
     }
@@ -89,10 +89,13 @@ private enum RoadDirections {
 
     private struct RoadTrace: Decodable {
         struct Edge: Decodable {
+            struct EndNode: Decodable { let trafficSignal: Bool? }
             let beginShapeIndex: Int
             let endShapeIndex: Int
             let speed: Double
             let speedLimit: Double?
+            let wayId: UInt64?
+            let endNode: EndNode?
         }
         let shape: String
         let edges: [Edge]
@@ -107,26 +110,81 @@ private enum RoadDirections {
         let trace: RoadTrace = try await request("trace_attributes", [
             "encoded_polyline": shape, "shape_match": "edge_walk",
             "filters": ["action": "include", "attributes": [
-                "shape", "edge.speed", "edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index"
+                "shape", "edge.speed", "edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index",
+                "edge.way_id", "node.traffic_signal"
             ]]
         ])
         let points = try decodePolyline(trace.shape)
+        let controls = await roadControls(for: Set(trace.edges.compactMap(\.wayId)))
+        try Task.checkCancellation()
         var sections: [RouteSection] = []
         var previous = 0
         for edge in trace.edges {
             guard edge.beginShapeIndex == previous, edge.endShapeIndex >= previous,
                   edge.endShapeIndex < points.count else { throw unmatched }
             if edge.endShapeIndex == previous { continue }
-            let coordinates = points[previous...edge.endShapeIndex]
-            let meters = zip(coordinates, coordinates.dropFirst()).reduce(0.0) { $0 + $1.0.distance(to: $1.1) }
             let limit = edge.speedLimit.flatMap { (1..<255).contains($0) ? $0 : nil }
             let speed = edge.speed > 0 ? edge.speed : 25
-            sections.append(RouteSection(endIndex: edge.endShapeIndex, seconds: max(0.01, meters / (speed / 3.6)),
-                                         mode: .driving, speedLimitKPH: limit))
+            var meters = 0.0
+            for index in (previous + 1)...edge.endShapeIndex {
+                meters += points[index - 1].distance(to: points[index])
+                let atEdgeEnd = index == edge.endShapeIndex
+                let signal = atEdgeEnd && edge.endNode?.trafficSignal == true
+                let control: TrafficControl? = index == points.count - 1 ? nil : controls[RoadCoordinate(points[index])] ?? (signal ? .signal : nil)
+                if control != nil || atEdgeEnd {
+                    sections.append(RouteSection(endIndex: index, seconds: max(0.01, meters / (speed / 3.6)),
+                                                 mode: .driving, speedLimitKPH: limit, trafficControl: control))
+                    meters = 0
+                }
+            }
             previous = edge.endShapeIndex
         }
         guard !sections.isEmpty, previous == points.count - 1 else { throw unmatched }
         return RoutePlanner.Result(points: points, sections: sections)
+    }
+
+    private struct RoadCoordinate: Hashable {
+        let lat: Int
+        let lon: Int
+        init(_ point: Point) {
+            lat = Int((point.lat * 1_000_000).rounded())
+            lon = Int((point.lon * 1_000_000).rounded())
+        }
+    }
+
+    private struct MappedControls: Decodable {
+        struct Node: Decodable {
+            let lat: Double
+            let lon: Double
+            let tags: [String: String]
+        }
+        let elements: [Node]
+    }
+
+    private static func roadControls(for ways: Set<UInt64>) async -> [RoadCoordinate: TrafficControl] {
+        guard !ways.isEmpty, ways.count <= 750 else { return [:] }
+        let ids = ways.sorted().map(String.init).joined(separator: ",")
+        let query = "[out:json][timeout:10];way(id:\(ids))->.road;node(w.road)[\"highway\"~\"^(stop|traffic_signals)$\"];out body;"
+        var body = URLComponents()
+        body.queryItems = [URLQueryItem(name: "data", value: query)]
+        var request = URLRequest(url: URL(string: "https://overpass-api.de/api/interpreter")!, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("RoutePilot/0.6 (https://github.com/l33proxy/ipa-iphone)", forHTTPHeaderField: "User-Agent")
+        request.httpBody = body.percentEncodedQuery?.data(using: .utf8)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [:] }
+            let result = try JSONDecoder().decode(MappedControls.self, from: data)
+            var controls: [RoadCoordinate: TrafficControl] = [:]
+            for item in result.elements {
+                guard let point = try? Point(lat: item.lat, lon: item.lon) else { continue }
+                let coordinate = RoadCoordinate(point)
+                if item.tags["highway"] == "traffic_signals" { controls[coordinate] = .signal }
+                if item.tags["highway"] == "stop", controls[coordinate] == nil { controls[coordinate] = .stopSign }
+            }
+            return controls
+        } catch { return [:] }
     }
 
     private static func request<T: Decodable>(_ path: String, _ arguments: [String: Any]) async throws -> T {

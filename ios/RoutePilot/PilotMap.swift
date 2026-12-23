@@ -8,15 +8,11 @@ struct PilotMap: View {
     @ObservedObject var actual: ActualLocation
     @State private var camera = MapCameraPosition.automatic
     @State private var sheet: Sheet?
-    @State private var query = ""
-    @State private var results: [Place] = []
-    @State private var searching = false
     @State private var lat = ""
     @State private var lon = ""
     @State private var title = ""
-    @FocusState private var searchFocused: Bool
 
-    private enum Sheet: String, Identifiable { case search, coordinates, library; var id: Self { self } }
+    private enum Sheet: String, Identifiable { case search, coordinates, library, drive, flight; var id: Self { self } }
 
     var body: some View {
         MapReader { proxy in
@@ -67,9 +63,13 @@ struct PilotMap: View {
             NavigationStack {
                 Group {
                     switch selection {
-                    case .search: searchPage
+                    case .search: PlacePicker(title: "Find a location", onSelect: select)
                     case .coordinates: coordinatePage
                     case .library: libraryPage
+                    case .drive:
+                        DrivePlannerView(model: model, origin: model.testPoint.map { Place(name: "Active GPS position", point: $0) }
+                                         ?? actual.point.map { Place(name: "Current iPhone location", point: $0) }, destination: model.point)
+                    case .flight: FlightSearchView(model: model)
                     }
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { sheet = nil } } }
@@ -107,6 +107,7 @@ struct PilotMap: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("openPlaceSearch")
                 .accessibilityHint("Opens place and address search")
                 Spacer()
                 Menu {
@@ -131,6 +132,10 @@ struct PilotMap: View {
                 Button { sheet = .coordinates } label: { Label("Coordinates", systemImage: "number") }
                 Button { sheet = .library } label: { Label("Saved", systemImage: "bookmark") }
                 Spacer(minLength: 3)
+                Menu {
+                    Button("Drive Now", systemImage: "car.side") { sheet = .drive }
+                    Button("Find a Flight", systemImage: "airplane") { sheet = .flight }
+                } label: { Label("Trips", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
                 Button { actual.request() } label: {
                     Label("Center on real location", systemImage: "location.fill").labelStyle(.iconOnly)
                 }
@@ -182,8 +187,10 @@ struct PilotMap: View {
             }
             if model.playing, let duration = model.playbackDuration {
                 ProgressView(value: model.progress) {
-                    if let sample = model.routeSample, let mode = sample.mode {
-                        Text("\(mode == .walking ? "Walking" : "Driving") · \(speedText(sample.speedKPH, model.data.preferences))")
+                    if let stop = model.routeSample?.waitingAt {
+                        Text(stop == .stopSign ? "Stopped at stop sign" : "Waiting at traffic light")
+                    } else if let sample = model.routeSample, let mode = sample.mode {
+                        Text("\(mode.activityName) · \(speedText(sample.speedKPH, model.data.preferences))")
                     } else {
                         Text("Route playback")
                     }
@@ -191,15 +198,13 @@ struct PilotMap: View {
                     Text(Duration.seconds(max(0, duration - model.playbackElapsed)).formatted(.time(pattern: .minuteSecond)))
                 }
             }
-            if model.playing, model.playbackDuration == nil {
-                Text("Tap the map or choose a search result to move the test pin.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             HStack {
                 if model.playing || model.busy || model.restoreNeeded {
-                    if model.playing, model.playbackDuration != nil, model.point != nil {
-                        Button("Switch to pin", action: model.startPoint).disabled(model.busy)
+                    if model.playing, let destination = model.point {
+                        Button(model.playbackDuration == nil ? "Update Location" : "Switch to pin", action: model.startPoint)
+                            .disabled(model.busy || (model.playbackDuration == nil && destination.point == model.testPoint))
                             .buttonStyle(.bordered)
+                            .accessibilityIdentifier("applyUpdatedLocation")
                     }
                     Button { Task { await model.stop() } } label: {
                         Label(model.restoreNeeded ? "Restore GPS" : "Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
@@ -246,25 +251,6 @@ struct PilotMap: View {
         .background(.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
     }
 
-    private var searchPage: some View {
-        List {
-            TextField("Address, place, or coordinates", text: $query)
-                .focused($searchFocused).submitLabel(.search).onSubmit(search)
-            Button("Search Maps", action: search).disabled(searching || query.trimmingCharacters(in: .whitespaces).isEmpty)
-            if searching { ProgressView() }
-            ForEach(results) { result in
-                Button { select(result) } label: {
-                    VStack(alignment: .leading) {
-                        Text(result.name)
-                        Text(result.point.label).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .navigationTitle("Find a location")
-        .onAppear { searchFocused = true }
-    }
-
     private var coordinatePage: some View {
         Form {
             TextField("Name", text: $title)
@@ -296,29 +282,6 @@ struct PilotMap: View {
             }
         }
         .navigationTitle("Location library")
-    }
-
-    private func search() {
-        guard !searching, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        let tokens = query.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        if tokens.count == 2, let lat = Double(tokens[0]), let lon = Double(tokens[1]),
-           let location = try? Point(lat: lat, lon: lon) {
-            select(Place(name: "Entered coordinates", point: location))
-            return
-        }
-        searching = true
-        Task {
-            defer { searching = false }
-            let request = MKLocalSearch.Request()
-            request.naturalLanguageQuery = query
-            do {
-                let response = try await MKLocalSearch(request: request).start()
-                results = response.mapItems.compactMap { item in
-                    (try? Point(item.placemark.coordinate)).map { Place(name: item.name ?? $0.label, point: $0) }
-                }
-                if results.isEmpty { model.error = "Maps found no matching locations." }
-            } catch { model.error = "Maps search is unavailable. Check internet access or enter coordinates." }
-        }
     }
 
     private func select(_ place: Place) {

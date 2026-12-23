@@ -128,7 +128,7 @@ public struct Library: Codable {
               Set(model.routes.map(\.id)).count == model.routes.count,
               Set(model.plans.map(\.id)).count == model.plans.count,
               Set(model.places.map(\.id)).count == model.places.count,
-              model.routes.allSatisfy({ (0.5...300).contains($0.speed) && $0.points.count <= 50_000
+              model.routes.allSatisfy({ $0.speedRange.contains($0.speed) && $0.points.count <= 50_000
                   && $0.hasValidSections && Set($0.stops.map(\.id)).count == $0.stops.count }),
               model.plans.allSatisfy({ plan in plan.valid && model.routes.contains { $0.id == plan.routeID } }),
               ["System", "Light", "Dark"].contains(model.preferences.appearance),

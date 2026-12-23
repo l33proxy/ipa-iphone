@@ -38,6 +38,9 @@ final class DeveloperLinkTests: XCTestCase {
         for _ in 0..<20 where model.testPoint != first { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(model.testPoint, first)
         model.selectDestination(Place(name: "Second", point: second))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.testPoint, first)
+        model.startPoint()
         for _ in 0..<20 where model.testPoint != second { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(model.testPoint, second)
         XCTAssertTrue(model.playing)
@@ -128,9 +131,11 @@ final class DeveloperLinkTests: XCTestCase {
         XCTAssertEqual(link.clears, 0)
         XCTAssertEqual(model.testPoint, first)
 
-        link.failNextSet = true
         model.becameActive()
         model.selectDestination(Place(name: "Second", point: second))
+        XCTAssertEqual(model.testPoint, first)
+        link.failNextSet = true
+        model.startPoint()
         for _ in 0..<40 where model.testPoint != second { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(link.positions.last, second)
         XCTAssertEqual(link.connections, 2)
