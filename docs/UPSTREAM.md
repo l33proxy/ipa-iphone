@@ -9,8 +9,15 @@
 | [pymobiledevice3](https://github.com/doronz88/pymobiledevice3/tree/6bad33d4b0a55af10ca1e4884702a4352126e6de) | GPL-3.0 | Actual Windows USB runtime. Verified APIs against the installed pinned PyPI **11.80.1** wheel. Uses usbmux, trusted Lockdown, USB CoreDevice userspace RSD and DVT. |
 | [SideStore](https://github.com/SideStore/SideStore/tree/452e5f97796e8feae1725e7b15f4b1b0923c8a08) and [docs](https://docs.sidestore.io/) | AGPL-3.0 for app | External signing option. Reviewed official Windows installation, trust, provisioning refresh, and local VPN prerequisites. |
 | [GeoPort iOS](https://github.com/GeoPortApp/geoport-ios/tree/ae4fe2d68345e0f106dcf88a5867ba17adfeffff) | Proprietary | Public feature and interface reference only. |
+| [Vanish Mobile](https://getvanish.app/) | Proprietary | Public description of pin placement, route scheduling, held locations, and the explicit Stop control. |
 
 RoutePilot uses the normal trusted developer channel, retains a single location session, and explicitly sends a clear before closing when possible. It uses no borrowed WaypointApp, t-location, SideStore, or GeoPort implementation or assets. It uses an external local VPN rather than requiring a paid Network Extension entitlement in the app. Apple image bytes are obtained by the device tooling or supplied separately.
+
+## iPhone session interface
+
+GeoPort’s published light and dark screenshots place GPS status and a time display over the map, with a visible restore control. Vanish’s public guide presents a short search, apply, and stop flow. RoutePilot uses its own status card with elapsed session time, background monitoring permission, and a dedicated **Restore GPS** action. [GeoPort iPhone interface](https://geoport.me/ios.html) · [Vanish Mobile guide](https://getvanish.app/iphone-location-spoofer-without-computer)
+
+RoutePilot uses Core Location background updates during an explicitly started iPhone GPS session to observe whether iOS resets the simulated point. It pauses route movement while another app is in front. [Apple’s Core Location background sample](https://developer.apple.com/documentation/mapkit/displaying-an-updating-path-of-a-user-s-location-history)
 
 ## Cellular evidence
 

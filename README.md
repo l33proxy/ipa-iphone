@@ -25,6 +25,8 @@ iPhone routes use fixed speed or route estimates. Driving routes can optionally 
 
 On Windows, visible street tiles come from OpenStreetMap. Satellite mode uses USGS high-detail coverage in the contiguous United States and NASA Blue Marble regional imagery globally. Submitting an address uses Photon. Coordinate entry, local GPX files, and USB commands work independently of place search.
 
-Schedules use named time zones and support overnight intervals. New schedules start on iPhone GPS while RoutePilot is open, and keeping the screen awake is enabled while automatic schedules are waiting. Tapping the reminder reopens RoutePilot and starts the route during its scheduled window. The app requests short cleanup time when it moves to the background. Device restart provides a recovery path if iOS interrupted restoration.
+An active iPhone GPS session shows elapsed time and can hold its last position while you switch apps. Route movement pauses and resumes on return. During an active session, the optional background hold compares current iOS location updates with the applied test point. Those updates are used in memory for reset detection. **Restore GPS** stops monitoring and clears the developer position.
+
+Schedules use named time zones and support overnight intervals. New schedules start on iPhone GPS while RoutePilot is open, and keeping the screen awake is enabled while automatic schedules are waiting. Tapping the reminder reopens RoutePilot and starts the route during its scheduled window. Device restart provides a recovery path if iOS interrupted restoration.
 
 RoutePilot source is available under [GPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for component licenses.
