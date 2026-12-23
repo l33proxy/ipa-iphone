@@ -17,6 +17,8 @@ RoutePilot uses the normal trusted developer channel, retains a single location 
 
 GeoPort’s published light and dark screenshots place GPS status and a time display over the map, with a visible restore control. Vanish’s public guide presents a short search, apply, and stop flow. RoutePilot uses its own status card with elapsed session time, background monitoring permission, and a dedicated **Restore GPS** action. [GeoPort iPhone interface](https://geoport.me/ios.html) · [Vanish Mobile guide](https://getvanish.app/iphone-location-spoofer-without-computer)
 
+Selecting a pin and applying it are separate actions. Search suggestions use Apple's MapKit completer. RoutePilot plans driving tracks with OpenStreetMap road data and plays publicly recorded flight tracks from ADS-B Aero. [MapKit search suggestions](https://developer.apple.com/documentation/mapkit/interacting-with-nearby-points-of-interest) · [ADS-B Aero](https://adsb.aero/)
+
 RoutePilot uses Core Location background updates during an explicitly started iPhone GPS session to observe whether iOS resets the simulated point. It pauses route movement while another app is in front. [Apple’s Core Location background sample](https://developer.apple.com/documentation/mapkit/displaying-an-updating-path-of-a-user-s-location-history)
 
 ## Cellular evidence

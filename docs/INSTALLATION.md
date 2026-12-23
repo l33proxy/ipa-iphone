@@ -18,7 +18,7 @@
 
 ## Get and sign the IPA
 
-Use the supplied **RoutePilot.ipa** or download the [RoutePilot 0.5.0 GitHub artifact](https://github.com/l33proxy/ipa-iphone/actions/runs/51208686985/artifacts/17612220375) and extract its ZIP. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
+Use the supplied **RoutePilot.ipa** or download the [RoutePilot 0.6.0 GitHub artifact](https://github.com/l33proxy/ipa-iphone/actions/runs/51220782359/artifacts/17616116881) and extract its ZIP. The IPA targets arm64 iPhones on iOS 17.4 or later and needs personal signing before installation. Follow [Building](BUILDING.md) when compiling your own IPA.
 
 If upgrading, use the same Apple Account and installer to keep the existing app data when iOS allows it. Before deleting an old installation, export the library from **Settings → Export backup**. You will need to reimport the pairing record after deletion.
 
@@ -53,12 +53,17 @@ Install the free **Clash Mi** app by Supernova Nebula LLC. On Wi-Fi, open **Clas
 
 ## Move a pin or play a scheduled route
 
-1. On **Map**, choose a destination and tap **Apply to iPhone**. When prompted, choose **Allow While Using App** so RoutePilot can monitor the applied GPS location during an active session. The session card shows the elapsed time and background permission status. While a fixed pin is active, tap a new point, drag the pin, or select a search result. The marker moves after the developer command succeeds. Use **Restore GPS** to end the session.
+1. On **Map**, tap the search bar and start typing an address or place. Apple Maps suggestions appear as you type. Choose a result or tap the map to select a destination, then tap **Apply to iPhone**. When prompted, choose **Allow While Using App** so RoutePilot can monitor the applied GPS location during an active session. The session card shows elapsed time and background permission status. To move a fixed pin, select a different destination and tap **Update Location**. Use **Restore GPS** to end the session.
 2. On **Routes**, create a route and add waypoints. Choose **Driving**, **Walking**, or **Drive, then walk**. For the mixed mode, use at least three waypoints. The second-to-last is where driving ends, and the final waypoint is where walking ends. Tap **Calculate directions** and **Save**.
 3. For posted driving limits, enable **Use mapped road speed limits** before calculating. The optional public Valhalla service receives the driving waypoints and returns road geometry and available OpenStreetMap limits. Playback caps speed on sections with a mapped limit and uses your selected pace where no limit is available. Apple Maps provides estimated travel times for its driving and walking routes. Saved routes play without fetching directions again. GPX interchange keeps the name and coordinates. Use **Export backup** to preserve timing settings and schedules.
 4. On **Schedule**, tap **+**, choose a saved route, pick the dates and times, and tap **Save**. New schedules default to **iPhone GPS while app is open**. RoutePilot keeps the screen awake while enabled automatic schedules are waiting, unless you turn off **Keep screen awake for schedules** in Settings. Set **Launch** to **iPhone GPS while app is open** on any existing reminder-only schedule you want to run automatically.
 5. Switch apps with **Settings → Keep GPS when switching apps** enabled to hold the active pin. Route playback pauses at the last applied point and resumes when you return. Press **Switch to pin** in the map if you want to end route movement and choose a new hold point. iOS may interrupt an active hold if it terminates RoutePilot or the developer tunnel disconnects. [Apple’s background location example](https://developer.apple.com/documentation/mapkit/displaying-an-updating-path-of-a-user-s-location-history)
 6. If the phone is locked or RoutePilot is closed when a schedule comes due, tap its reminder before the scheduled end. RoutePilot opens and starts the route if its window is still active. An automatic schedule can also start when you reopen RoutePilot within the window. RoutePilot sends the restore command when playback or the window ends, once iOS allows it to run. [Apple’s iOS timer and background guidance](https://developer.apple.com/forums/thread/127444)
+
+## Drive now or replay a flight
+
+1. On **Map → Trips → Drive Now**, choose **From** and **To**, then tap **Calculate drive**. Choose **Drive Now** to start or **Save and Schedule** to use the same route later. Playback accelerates and brakes smoothly, caps speed where OpenStreetMap supplies a limit, and uses short simulated pauses at mapped signs and signals. The app shows coverage for the calculated route. Signal phases and waits are simulated. [Valhalla speed data](https://valhalla.github.io/valhalla/concepts/speeds/)
+2. On **Map → Trips → Find a Flight**, enter an airline flight number or callsign, or both airport codes. Tap **Find recorded flights**, choose the record with the dates and airports you want, and tap **Fly Now** or **Save and Schedule**. The archive covers its latest seven days and can contain partial tracks. RoutePilot replays the available GPS positions at their recorded pace and interpolates gaps indicated in the route details. [ADS-B Aero archive](https://adsb.aero/)
 
 ## Remove RoutePilot
 
