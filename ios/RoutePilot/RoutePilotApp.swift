@@ -55,7 +55,7 @@ struct RoutePilotApp: App {
             .onChange(of: phase, initial: true) { _, value in
                 updateIdleTimer(value)
                 if value == .background { model.wentToBackground() }
-                if value == .active { openPlan(); model.refreshReminders() }
+                if value == .active { model.becameActive(); openPlan(); model.refreshReminders() }
             }
             .onChange(of: model.keepsScreenAwake) { _, _ in updateIdleTimer(phase) }
             .task(id: phase) {

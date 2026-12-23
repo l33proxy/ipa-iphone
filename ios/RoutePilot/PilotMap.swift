@@ -150,10 +150,14 @@ struct PilotMap: View {
 
     private var bottomControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(model.displayDeviceMode ? "iPhone GPS" : "Isolated preview",
-                  systemImage: model.displayDeviceMode ? "iphone" : "scope")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.teal)
+            if let started = model.sessionStartedAt, model.displayDeviceMode {
+                sessionStatus(since: started)
+            } else {
+                Label(model.displayDeviceMode ? "iPhone GPS" : "Isolated preview",
+                      systemImage: model.displayDeviceMode ? "iphone" : "scope")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.teal)
+            }
             if let point = model.point {
                 HStack {
                     VStack(alignment: .leading) {
@@ -173,7 +177,7 @@ struct PilotMap: View {
             } else {
                 Text("Tap the map or search for a destination.").font(.subheadline)
             }
-            if model.displayDeviceMode || model.restoreNeeded {
+            if (model.displayDeviceMode && model.sessionStartedAt == nil) || (model.restoreNeeded && !model.playing) {
                 Text(model.status).font(.caption).foregroundStyle(model.restoreNeeded ? .orange : .secondary)
             }
             if model.playing, let duration = model.playbackDuration {
@@ -201,6 +205,7 @@ struct PilotMap: View {
                         Label(model.restoreNeeded ? "Restore GPS" : "Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(model.restoreNeeded ? .red : .teal)
                 } else {
                     Button { model.startPoint() } label: {
                         Label(model.deviceMode ? "Apply to iPhone" : "Start preview", systemImage: "play.fill")
@@ -214,6 +219,31 @@ struct PilotMap: View {
         .padding(14)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 23))
         .padding(.horizontal, 12).padding(.bottom, 8)
+    }
+
+    private func sessionStatus(since start: Date) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: model.playbackDuration == nil ? "mappin.circle.fill" : "arrow.triangle.turn.up.right.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.teal)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.playbackDuration == nil ? "GPS pin active" : (model.paused ? "Route paused" : "Route in progress"))
+                    .font(.subheadline.weight(.semibold))
+                Text(model.locationHoldState.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(start, style: .timer)
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .accessibilityIdentifier("gpsSessionElapsed")
+                Text("Session time").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(9)
+        .background(.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
     }
 
     private var searchPage: some View {

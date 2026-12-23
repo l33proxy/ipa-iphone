@@ -28,22 +28,30 @@ final class AppModel: ObservableObject {
     @Published private(set) var pairing: Bool
     @Published private(set) var restoreNeeded: Bool
     @Published private(set) var deviceMode: Bool
+    @Published private(set) var sessionTitle: String?
+    @Published private(set) var sessionStartedAt: Date?
+    @Published private(set) var locationHoldState: LocationHoldState = .off
     @Published var port: String {
         didSet { defaults.set(port, forKey: "routepilot.port") }
     }
 
     let actual = ActualLocation()
-    private var link = DeveloperLink()
+    private var link: any DeviceLocationLink
+    private let makeLink: () -> any DeviceLocationLink
+    private let locationMonitor: any SessionLocationMonitoring
     private let monitor = NWPathMonitor()
     private var ready = false
     private var task: Task<Void, Never>?
     private var stopping = false
     private var finishing = false
     private var pendingDestination: Place?
+    private var reapplyPosition = false
+    private var lastDeviceWrite: Date?
+    private var inBackground = false
+    private var pausedForBackground = false
     private var backgroundCleanup: UIBackgroundTaskIdentifier = .invalid
     private var notificationUpdate: Task<Void, Never>?
     private var clock = PlaybackClock()
-    private var sessionTitle: String?
     private var sessionIsDevice = false
     private var startedOccurrences: [String: Double]
     private var attemptedOccurrences: [String: Double] = [:]
@@ -51,8 +59,13 @@ final class AppModel: ObservableObject {
     private let file: URL
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard, libraryFile: URL? = nil, hasPairing: Bool = PairingRecord.exists) {
+    init(defaults: UserDefaults = .standard, libraryFile: URL? = nil, hasPairing: Bool = PairingRecord.exists,
+         makeLink: @escaping () -> any DeviceLocationLink = { DeveloperLink() },
+         locationMonitor: (any SessionLocationMonitoring)? = nil) {
         self.defaults = defaults
+        self.makeLink = makeLink
+        link = makeLink()
+        self.locationMonitor = locationMonitor ?? SessionLocationMonitor()
         file = libraryFile ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("RoutePilot.json")
         pairing = hasPairing
@@ -70,6 +83,8 @@ final class AppModel: ObservableObject {
             }
         }
         actual.suppress(restoreNeeded)
+        self.locationMonitor.onState = { [weak self] in self?.locationHoldState = $0 }
+        self.locationMonitor.onFix = { [weak self] in self?.verifyHeldPosition($0) }
         monitor.pathUpdateHandler = { [weak self] path in
             let description: String
             if path.usesInterfaceType(.wifi) { description = "Wi-Fi" }
@@ -82,6 +97,7 @@ final class AppModel: ObservableObject {
     }
 
     var displayDeviceMode: Bool { sessionTitle == nil ? deviceMode : sessionIsDevice }
+    var holdsLocationInBackground: Bool { data.preferences.keepLocationInBackground ?? true }
 
     var waitsWithScreenAwake: Bool {
         data.preferences.keepScreenAwake ?? data.plans.contains { $0.enabled && $0.startsInForeground }
@@ -93,6 +109,12 @@ final class AppModel: ObservableObject {
         guard !busy, !playing, !restoreNeeded else { return }
         deviceMode = enabled
         defaults.set(enabled, forKey: "routepilot.deviceMode")
+    }
+
+    func setLocationHoldEnabled(_ enabled: Bool) {
+        modify { $0.preferences.keepLocationInBackground = enabled }
+        guard sessionIsDevice, playing else { return }
+        if holdsLocationInBackground { locationMonitor.start() } else { locationMonitor.stop() }
     }
 
     func modify(_ edit: (inout Library) -> Void) {
@@ -298,8 +320,11 @@ final class AppModel: ObservableObject {
         playbackDuration = playback?.duration
         routeSample = nil
         pendingDestination = nil
+        reapplyPosition = false
+        pausedForBackground = false
         paused = false
         clock = PlaybackClock()
+        if sessionIsDevice && holdsLocationInBackground { locationMonitor.start() }
         task = Task {
             var activePlayback = playback
             do {
@@ -308,17 +333,19 @@ final class AppModel: ObservableObject {
                     try Task.checkCancellation()
                     if let cutoff, Date() >= cutoff { await finish(result: "Schedule end reached"); return }
                     setRestoreNeeded(true)
-                    try await link.set(first)
+                    try await applyDevicePosition(first, reconnecting: false)
                 }
                 try Task.checkCancellation()
                 testPoint = first
                 if let destination { remember(destination) }
+                sessionStartedAt = Date()
                 playing = true
                 busy = false
                 onStart?()
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 let clockSource = ProcessInfo.processInfo
                 clock.resume(at: clockSource.systemUptime)
+                if inBackground { pauseRouteForBackground() }
                 while !Task.isCancelled {
                     if let cutoff, Date() >= cutoff {
                         await finish(result: "Schedule end reached")
@@ -326,7 +353,7 @@ final class AppModel: ObservableObject {
                     }
                     if let destination = pendingDestination {
                         pendingDestination = nil
-                        if sessionIsDevice { try await link.set(destination.point) }
+                        if sessionIsDevice { try await applyDevicePosition(destination.point) }
                         try Task.checkCancellation()
                         if activePlayback != nil, let title = sessionTitle {
                             modify { $0.history.insert(TestHistory(title: title, result: "Switched to map pin"), at: 0) }
@@ -339,16 +366,24 @@ final class AppModel: ObservableObject {
                         routeSample = nil
                         previewPath = nil
                         paused = false
+                        pausedForBackground = false
                         testPoint = destination.point
                         remember(destination)
                         UISelectionFeedbackGenerator().selectionChanged()
+                    } else if reapplyPosition, sessionIsDevice, let testPoint {
+                        try await applyDevicePosition(testPoint)
+                        if pausedForBackground && !inBackground {
+                            pausedForBackground = false
+                            clock.resume(at: clockSource.systemUptime)
+                            paused = false
+                        }
                     } else if !paused, let activePlayback {
                         let elapsed = clock.time(at: clockSource.systemUptime)
                         let duration = activePlayback.duration
                         playbackElapsed = min(elapsed, duration)
                         progress = duration > 0 ? min(1, elapsed / duration) : 1
                         if let sample = activePlayback.sample(at: elapsed) {
-                            if sessionIsDevice, sample.point != testPoint { try await link.set(sample.point) }
+                            if sessionIsDevice, sample.point != testPoint { try await applyDevicePosition(sample.point) }
                             try Task.checkCancellation()
                             testPoint = sample.point
                             routeSample = sample
@@ -361,7 +396,7 @@ final class AppModel: ObservableObject {
                             }
                         }
                     }
-                    let interval = sessionIsDevice && activePlayback != nil && !paused ? 0.8 : 0.15
+                    let interval = inBackground ? 0.85 : (sessionIsDevice && activePlayback != nil && !paused ? 0.8 : 0.15)
                     try await Task.sleep(for: .seconds(interval))
                 }
             } catch is CancellationError {
@@ -374,10 +409,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func applyDevicePosition(_ point: Point, reconnecting: Bool = true) async throws {
+        reapplyPosition = false
+        do {
+            try await link.set(point)
+        } catch where reconnecting && !Task.isCancelled {
+            try await connect()
+            try Task.checkCancellation()
+            try await link.set(point)
+        }
+        lastDeviceWrite = Date()
+    }
+
+    private func verifyHeldPosition(_ fix: SessionLocationFix) {
+        guard sessionIsDevice, playing, !busy, !finishing, playbackDuration == nil || paused,
+              let testPoint, let lastDeviceWrite,
+              Date().timeIntervalSince(lastDeviceWrite) >= 5,
+              fix.timestamp >= lastDeviceWrite, abs(fix.timestamp.timeIntervalSinceNow) <= 15,
+              testPoint.distance(to: fix.point) > max(200, fix.accuracy * 2) else { return }
+        reapplyPosition = true
+    }
+
     func togglePause() {
         guard playing, !busy, playbackDuration != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if paused { clock.resume(at: now) } else { clock.pause(at: now) }
+        pausedForBackground = false
         paused.toggle()
     }
 
@@ -409,12 +466,17 @@ final class AppModel: ObservableObject {
             busy = false; playing = false; paused = false; finishing = false
             testPoint = nil; previewPath = nil; routeSample = nil; pendingDestination = nil
             playbackDuration = nil; task = nil; ready = false
+            sessionStartedAt = nil; lastDeviceWrite = nil; reapplyPosition = false; pausedForBackground = false
+            locationMonitor.stop()
         }
         var outcome = result
         if restoreNeeded {
             do {
                 if !ready { try await connect() }
-                try await link.clear()
+                do { try await link.clear() } catch where !Task.isCancelled {
+                    try await connect()
+                    try await link.clear()
+                }
                 setRestoreNeeded(false)
                 status = "Restore command sent. Check a fresh real fix."
             } catch {
@@ -445,7 +507,7 @@ final class AppModel: ObservableObject {
             status = "Developer service connected"
         } catch {
             link.release()
-            link = DeveloperLink()
+            link = makeLink()
             image = "Unavailable"
             status = error.localizedDescription
             throw error
@@ -456,7 +518,7 @@ final class AppModel: ObservableObject {
         ready = false
         status = error.localizedDescription
         link.release()
-        link = DeveloperLink()
+        link = makeLink()
     }
 
     private func setRestoreNeeded(_ value: Bool) {
@@ -472,6 +534,11 @@ final class AppModel: ObservableObject {
     }
 
     func wentToBackground() {
+        inBackground = true
+        if sessionTitle != nil, sessionIsDevice, holdsLocationInBackground, !finishing {
+            pauseRouteForBackground()
+            return
+        }
         guard playing || busy, backgroundCleanup == .invalid else { return }
         backgroundCleanup = UIApplication.shared.beginBackgroundTask(withName: "RoutePilot cleanup") { [weak self] in
             Task { @MainActor in self?.endBackgroundCleanup() }
@@ -480,6 +547,19 @@ final class AppModel: ObservableObject {
             await stop()
             endBackgroundCleanup()
         }
+    }
+
+    func becameActive() {
+        guard inBackground else { return }
+        inBackground = false
+        if playing, sessionIsDevice, holdsLocationInBackground { reapplyPosition = true }
+    }
+
+    private func pauseRouteForBackground() {
+        guard playing, playbackDuration != nil, !paused else { return }
+        clock.pause(at: ProcessInfo.processInfo.systemUptime)
+        paused = true
+        pausedForBackground = true
     }
 
     private func endBackgroundCleanup() {

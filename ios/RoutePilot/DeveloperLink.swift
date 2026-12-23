@@ -73,7 +73,15 @@ private final class CompletionGate: @unchecked Sendable {
     }
 }
 
-final class DeveloperLink: @unchecked Sendable {
+protocol DeviceLocationLink: AnyObject {
+    func prepare(port: UInt16) async throws -> String
+    func set(_ point: Point) async throws
+    func clear() async throws
+    func mount(folder: URL, port: UInt16, cryptex: Bool) async throws -> String
+    func release()
+}
+
+final class DeveloperLink: DeviceLocationLink, @unchecked Sendable {
     private static let endpoint = "10.7.0.1"
     private let queue = DispatchQueue(label: "org.routepilot.location-link", qos: .utility)
     private var adapter: OpaquePointer?

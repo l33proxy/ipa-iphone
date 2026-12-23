@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 for iPhone
+
+- Keeps an active iPhone GPS pin when switching apps, with optional background location monitoring and automatic recovery from a detected reset.
+- Holds the last route point while away and resumes playback from it on return.
+- Shows a running GPS session timer, hold status, and a distinct Restore GPS action on the map.
+
 ## 0.4.0 for iPhone
 
 - Starts paired installations in iPhone GPS mode and reconnects on demand.

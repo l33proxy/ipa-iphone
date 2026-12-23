@@ -106,6 +106,65 @@ final class DeveloperLinkTests: XCTestCase {
         XCTAssertFalse(reopened.playing)
     }
 
+    @MainActor
+    func testDevicePinSurvivesAppSwitchAndCanMoveWithoutRestore() async throws {
+        let sandbox = try TestSandbox()
+        defer { sandbox.clean() }
+        let link = RecordingLocationLink()
+        let background = RecordingLocationMonitor()
+        let model = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: true,
+                             makeLink: { link }, locationMonitor: background)
+        let first = try Point(lat: 10, lon: 20)
+        let second = try Point(lat: 11, lon: 21)
+        model.selectDestination(Place(name: "First", point: first))
+        model.startPoint()
+        try await awaitPlayback(in: model)
+        let started = try XCTUnwrap(model.sessionStartedAt)
+        XCTAssertEqual(model.locationHoldState, .monitoring)
+
+        model.wentToBackground()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(model.playing)
+        XCTAssertEqual(link.clears, 0)
+        XCTAssertEqual(model.testPoint, first)
+
+        link.failNextSet = true
+        model.becameActive()
+        model.selectDestination(Place(name: "Second", point: second))
+        for _ in 0..<40 where model.testPoint != second { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(link.positions.last, second)
+        XCTAssertEqual(link.connections, 2)
+        XCTAssertEqual(link.clears, 0)
+        XCTAssertEqual(model.sessionStartedAt, started)
+        XCTAssertTrue(model.restoreNeeded)
+
+        await model.stop()
+        XCTAssertEqual(link.clears, 1)
+        XCTAssertFalse(model.restoreNeeded)
+        XCTAssertEqual(model.locationHoldState, .off)
+        XCTAssertNil(model.sessionStartedAt)
+    }
+
+    @MainActor
+    func testDeviceRoutePausesInBackgroundAndResumesOnReturn() async throws {
+        let sandbox = try TestSandbox()
+        defer { sandbox.clean() }
+        let link = RecordingLocationLink()
+        let model = AppModel(defaults: sandbox.defaults, libraryFile: sandbox.libraryFile, hasPairing: true,
+                             makeLink: { link }, locationMonitor: RecordingLocationMonitor())
+        model.startRoute(try testRoute())
+        try await awaitPlayback(in: model)
+        model.wentToBackground()
+        XCTAssertTrue(model.paused)
+        XCTAssertEqual(link.clears, 0)
+        model.becameActive()
+        for _ in 0..<40 where model.paused { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(model.paused)
+        XCTAssertTrue(model.playing)
+        XCTAssertEqual(link.clears, 0)
+        await model.stop()
+    }
+
     private func testRoute() throws -> Route {
         Route(name: "Test route", geometry: [try Point(lat: 10, lon: 20), try Point(lat: 10, lon: 21)])
     }
@@ -118,6 +177,32 @@ final class DeveloperLinkTests: XCTestCase {
         }
         XCTAssertTrue(model.playing)
     }
+}
+
+private final class RecordingLocationLink: DeviceLocationLink {
+    var connections = 0
+    var clears = 0
+    var positions: [Point] = []
+    var failNextSet = false
+
+    func prepare(port: UInt16) async throws -> String { connections += 1; return "Test developer image" }
+    func set(_ point: Point) async throws {
+        if failNextSet {
+            failNextSet = false
+            throw LinkError.failure("Test tunnel closed")
+        }
+        positions.append(point)
+    }
+    func clear() async throws { clears += 1 }
+    func mount(folder: URL, port: UInt16, cryptex: Bool) async throws -> String { "Test developer image" }
+    func release() {}
+}
+
+private final class RecordingLocationMonitor: SessionLocationMonitoring {
+    var onState: ((LocationHoldState) -> Void)?
+    var onFix: ((SessionLocationFix) -> Void)?
+    func start() { onState?(.monitoring) }
+    func stop() { onState?(.off) }
 }
 
 private struct TestSandbox {

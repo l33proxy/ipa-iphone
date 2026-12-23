@@ -105,6 +105,7 @@ public struct Preferences: Codable {
     public var map = "Standard"
     public var notifications = false
     public var keepScreenAwake: Bool?
+    public var keepLocationInBackground: Bool?
     public init() {}
 }
 

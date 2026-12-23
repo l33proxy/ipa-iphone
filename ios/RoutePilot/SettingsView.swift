@@ -28,6 +28,10 @@ struct ConnectionView: View {
                 }
                 Section("Diagnostics") {
                     LabeledContent("Developer service", value: model.status)
+                    if let start = model.sessionStartedAt, model.displayDeviceMode {
+                        LabeledContent("Session time") { Text(start, style: .timer).monospacedDigit() }
+                        LabeledContent("GPS in background", value: model.locationHoldState.label)
+                    }
                     LabeledContent("Pairing", value: model.pairing ? "File present" : "Import needed")
                     LabeledContent("Developer image", value: model.image)
                     LabeledContent("Network", value: model.path)
@@ -151,6 +155,8 @@ struct SettingsView: View {
                         .disabled(model.busy || model.playing || model.restoreNeeded)
                 }
                 Section("GPS and connection") {
+                    Toggle("Keep GPS when switching apps", isOn: Binding(
+                        get: { model.holdsLocationInBackground }, set: model.setLocationHoldEnabled))
                     Button("Connection diagnostics") { model.selectedTab = 3 }
                     Button("Restore normal GPS") { Task { await model.restoreGPS() } }
                         .disabled(!model.pairing && !model.restoreNeeded && !model.playing)
